@@ -492,8 +492,15 @@ def _loop():
             log(f'loop error: {type(e).__name__}')
 
 
+def is_main_copy():
+    """Several Railway projects deploy this repo. Only the one behind voicelab.live
+    may dial, or one lead could get a call from each copy."""
+    return os.environ.get('RAILWAY_PROJECT_NAME', '') == 'gallant-respect'
+
+
 def start():
-    if os.environ.get('GHL_API_KEY') and os.environ.get('RETELL_API_KEY'):
+    if (is_main_copy() and os.environ.get('GHL_API_KEY')
+            and os.environ.get('RETELL_API_KEY')):
         threading.Thread(target=_loop, daemon=True, name='inhouse').start()
         log('ready')
 
@@ -530,4 +537,4 @@ def handle_post(path, headers, raw, data):
 def health():
     slots = open_slots()
     return {'ok': bool(slots), 'calendar': slots is not None, 'open_slots': len(slots or []),
-            'calling': calling_on(), 'agents': [bool(OUTBOUND_AGENT), bool(INBOUND_AGENT)]}
+            'calling': calling_on() and is_main_copy(), 'agents': [bool(OUTBOUND_AGENT), bool(INBOUND_AGENT)]}

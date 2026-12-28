@@ -17,6 +17,8 @@ from urllib.parse import urlparse, parse_qs
 import base64
 import hmac
 
+import inhouse  # INHOUSE Contract Group: Hailey's booking desk
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # CONFIGURATION - Set these in Railway dashboard as environment variables
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -16665,6 +16667,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_html(ENERGY_LANDING_HTML)
             else:
                 self.send_html(get_landing_page())
+        elif path == '/inhouse/health':
+            self.send_json(inhouse.health())
         elif path in ('/energy-report', '/energy', '/report'):
             self.send_html(ENERGY_LANDING_HTML)
         elif path == '/admin':
@@ -18485,7 +18489,13 @@ details summary::-webkit-details-marker{{display:none}}
         b = self.rfile.read(l).decode() if l > 0 else '{}'
         d = json.loads(b) if b else {}
         path = urlparse(self.path).path
-        
+
+        # INHOUSE Contract Group runs in its own module so its calls, bookings and
+        # leads never reach the solar or roofing code below.
+        if inhouse.handles(path, d):
+            self.send_json(inhouse.handle_post(path, self.headers, b.encode('utf-8'), d))
+            return
+
         # ═══════════════════════════════════════════════════════════════════
         # ADMIN CLIENT MANAGEMENT ENDPOINTS
         # ═══════════════════════════════════════════════════════════════════
@@ -20266,7 +20276,8 @@ def main():
     # Start background call scheduler
     scheduler_thread = threading.Thread(target=run_call_scheduler, daemon=True)
     scheduler_thread.start()
-    
+    inhouse.start()
+
     webbrowser.open('http://localhost:8080')
     # Threaded: one slow webhook must not block every other request.
     ThreadingHTTPServer(('', 8080), Handler).serve_forever()

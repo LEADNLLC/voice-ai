@@ -22,6 +22,8 @@ from datetime import datetime, timedelta
 
 import requests
 
+import guard
+
 try:
     from zoneinfo import ZoneInfo
     TZ = ZoneInfo('America/Denver')
@@ -165,9 +167,21 @@ def parse_time(value):
     return t.astimezone(TZ)
 
 
-def say(t):
-    """'tomorrow, Tuesday, at twelve thirty PM' the way a person would say it."""
-    days = (t.date() - now().date()).days
+_ZONE_NAMES = {'America/New_York': 'Eastern Time', 'America/Chicago': 'Central Time',
+               'America/Denver': 'Mountain Time', 'America/Phoenix': 'Arizona time',
+               'America/Los_Angeles': 'Pacific Time', 'Pacific/Honolulu': 'Hawaii time'}
+
+
+def caller_zone(call):
+    """Time zone from the caller's area code. Mountain when we can't tell."""
+    number = call.get('from_number') if call.get('direction') == 'inbound' else call.get('to_number')
+    return guard._AREA_ZONE.get(guard.digits(number)[:3], TZ_NAME)
+
+
+def say(t, zone=TZ_NAME):
+    """'tomorrow, Tuesday, at twelve thirty PM' in the caller's own time zone."""
+    t = t.astimezone(guard._zone(zone))
+    days = (t.date() - now().astimezone(guard._zone(zone)).date()).days
     name = t.strftime('%A')
     if days == 0:
         day = 'today'
@@ -197,8 +211,8 @@ def open_slots(days=10):
     return sorted(set(out))
 
 
-def slot_json(t):
-    return {'start_time': t.isoformat(timespec='seconds'), 'say': say(t)}
+def slot_json(t, zone=TZ_NAME):
+    return {'start_time': t.isoformat(timespec='seconds'), 'say': say(t, zone)}
 
 
 def two_choices(slots):
@@ -218,7 +232,8 @@ CANT_READ = {
                "confirm it by text."}
 
 
-def availability(args):
+def availability(args, call):
+    zone = caller_zone(call)
     slots = open_slots()
     if slots is None:
         return CANT_READ
@@ -226,9 +241,9 @@ def availability(args):
         return {'success': True, 'open_times': [],
                 'message': 'Nothing open in the next ten days. Ask for their best day and '
                            'say a contract manager will confirm by text.'}
-    return {'success': True, 'timezone': 'Mountain Time',
-            'offer_these_two': [slot_json(s) for s in two_choices(slots)],
-            'open_times': [slot_json(s) for s in slots[:45]]}
+    return {'success': True, 'timezone': _ZONE_NAMES[zone],
+            'offer_these_two': [slot_json(s, zone) for s in two_choices(slots)],
+            'open_times': [slot_json(s, zone) for s in slots[:45]]}
 
 
 # ── contacts and pipeline ───────────────────────────────────────────────────
@@ -300,6 +315,7 @@ def book(args, call):
     first = clean(args.get('first_name'), 60)
     company = clean(args.get('company'), 120)
     direction = call.get('direction')
+    zone = caller_zone(call)
     caller = call.get('from_number') if direction == 'inbound' else call.get('to_number')
     phone = phone_e164(args.get('phone')) or phone_e164(caller)
     start = parse_time(args.get('start_time'))
@@ -321,7 +337,7 @@ def book(args, call):
             return CANT_READ
         if start not in slots:
             return {'success': False, 'message': 'That time was just taken. Offer these instead.',
-                    'offer_these_two': [slot_json(s) for s in two_choices(slots)]}
+                    'offer_these_two': [slot_json(s, zone) for s in two_choices(slots)]}
 
         cid = save_contact(first, clean(args.get('last_name'), 60), company,
                            email_ok(args.get('email')), phone,
@@ -346,8 +362,8 @@ def book(args, call):
             return dict(CANT_READ, message="The booking didn't save. Don't say it's booked. Say "
                                            "a contract manager will text them to confirm the time.")
 
-        result = {'success': True, 'booked': say(start), 'moved': bool(existing),
-                  'message': f'Booked for {say(start)} Mountain Time. Confirm it with them.'}
+        result = {'success': True, 'booked': say(start, zone), 'moved': bool(existing),
+                  'message': f'Booked for {say(start, zone)} {_ZONE_NAMES[zone]}. Confirm it with them.'}
         if len(_bookings) > 1000:
             _bookings.clear()
         _bookings[key] = result
@@ -405,11 +421,18 @@ def call_finished(event, call):
 
 # ── website leads ───────────────────────────────────────────────────────────
 
-def in_calling_hours(t=None):
+def good_time_to_call(phone, t=None):
+    """9 AM to 8 PM where they are (9 to 5 on Saturday), never Sunday or a holiday.
+    An area code we don't know has to fit those hours on both coasts."""
     t = t or now()
-    if t.weekday() == 6 or (t.month, t.day) in ((1, 1), (12, 25)):
-        return False
-    return 9 <= t.hour < 17 if t.weekday() == 5 else 8 <= t.hour < 19
+    zone = guard._AREA_ZONE.get(guard.digits(phone)[:3])
+    for z in [zone] if zone else ['America/New_York', 'America/Los_Angeles']:
+        local = t.astimezone(guard._zone(z))
+        if local.weekday() == 6 or (local.month, local.day) in ((1, 1), (12, 25)):
+            return False
+        if not 9 <= local.hour < (17 if local.weekday() == 5 else 20):
+            return False
+    return True
 
 
 def calling_on():
@@ -443,7 +466,7 @@ def dial(contact):
     cid, phone = contact.get('id'), phone_e164(contact.get('phone'))
     tags = {str(t).lower() for t in contact.get('tags') or []}
     if (not cid or not phone or CONSENT_TAG not in tags or contact.get('dnd')
-            or tags & {DIALED_TAG, DNC_TAG}):
+            or tags & {DIALED_TAG, DNC_TAG} or not good_time_to_call(phone)):
         return False
     today = now().strftime('%Y-%m-%d')
     if _dials['day'] != today:
@@ -486,7 +509,7 @@ def _loop():
     while True:
         time.sleep(60)
         try:
-            if calling_on() and in_calling_hours():
+            if calling_on():
                 dial_waiting_leads()
         except Exception as e:
             log(f'loop error: {type(e).__name__}')
@@ -525,7 +548,7 @@ def handle_post(path, headers, raw, data):
             return {'success': False, 'error': 'not verified'}
         call = data.get('call') or {}
         if path == '/inhouse/availability':
-            return availability(data.get('args') or {})
+            return availability(data.get('args') or {}, call)
         if path == '/inhouse/book':
             return book(data.get('args') or {}, call)
         return call_finished(data.get('event'), call)

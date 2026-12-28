@@ -17,6 +17,7 @@ from urllib.parse import urlparse, parse_qs
 import base64
 import hmac
 
+import guard    # Locks private pages and limits repeat or late calls
 import inhouse  # INHOUSE Contract Group: Hailey's booking desk
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -6603,7 +6604,13 @@ def make_call(phone, name="there", agent_type="roofing", is_test=False, use_span
         # Record for security alerting
         record_security_event('international', f"Blocked call to {phone}")
         return {'success': False, 'error': 'Only US phone numbers are allowed', 'blocked': True}
-    
+
+    # Never dial at night where they live, or keep calling the same number.
+    dial_ok, dial_why = guard.may_dial(phone, DB_PATH, TEST_PHONES)
+    if not dial_ok:
+        print(f"🛑 CALL BLOCKED: {dial_why}")
+        return {'success': False, 'error': f'Call not placed: {dial_why}', 'blocked': True}
+
     # 🔥 NEPQ TEXT-FIRST SEQUENCE
     # For solar leads, send text before calling (unless explicitly disabled)
     if text_first is None:
@@ -16651,7 +16658,10 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path)
         path = p.path
         q = parse_qs(p.query)
-        
+        if not guard.allowed('GET', path, self.headers, get_client_ip(self)):
+            guard.refuse(self, path)
+            return
+
         # 🔥 TwiML endpoint for Twilio→Retell bridge
         if path == '/twiml/retell-stream':
             twiml = handle_twiml_retell_stream(q)
@@ -18487,8 +18497,11 @@ details summary::-webkit-details-marker{{display:none}}
     def do_POST(self):
         l = int(self.headers.get('Content-Length', 0))
         b = self.rfile.read(l).decode() if l > 0 else '{}'
-        d = json.loads(b) if b else {}
         path = urlparse(self.path).path
+        if not guard.allowed('POST', path, self.headers, get_client_ip(self)):
+            guard.refuse(self, path)
+            return
+        d = json.loads(b) if b else {}
 
         # INHOUSE Contract Group runs in its own module so its calls, bookings and
         # leads never reach the solar or roofing code below.

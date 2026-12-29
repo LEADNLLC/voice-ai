@@ -17,8 +17,9 @@ import guard
 LOG_FIELD = os.environ.get('INHOUSE_LOG_FIELD', 'vw9QF13ZXR0NmhSfux2O')
 TEXT_FROM = os.environ.get('INHOUSE_TEXT_FROM', '+17202622327')
 OWNER_CONTACT = os.environ.get('INHOUSE_OWNER_CONTACT', 'RPMipVAg8l9kPrOpFOrT')
-# Emails stay off until inhousecontract.com is a verified sender in GoHighLevel.
-EMAIL_FROM = os.environ.get('INHOUSE_EMAIL_FROM', '')
+# Sent through mail.inhousecontract.com, so replies come back into GoHighLevel.
+# Set INHOUSE_EMAIL_FROM to nothing in Railway to switch the emails off.
+EMAIL_FROM = os.environ.get('INHOUSE_EMAIL_FROM', 'contracts@inhousecontract.com')
 BOOK_URL = 'https://api.leadconnectorhq.com/widget/booking/zgjjGlRbVqQdZsYv1hVS'
 ADDRESS = '9888 W Belleview Ave, Denver, CO 80123'
 
@@ -229,8 +230,9 @@ def latest_reply(ih, cid, since):
     return True, newest
 
 
-STOP = re.compile(r'^\W*(stop|stopall|unsubscribe|cancel|end|quit|no|no thanks|not interested|'
-                  r'remove me|leave me alone)\b', re.I)
+# A bare "no" is a no. "No, it's still sitting here" is a conversation.
+STOP = re.compile(r'^\W*(?:(?:please\s+)?(?:stop|stopall|unsubscribe|remove me|leave me alone|'
+                  r'not interested|no thanks|no thank you)\b|(?:no|cancel|end|quit|nope)\W*(?:$|\n))', re.I)
 
 
 def handle_reply(ih, contact, state, reply, zone):

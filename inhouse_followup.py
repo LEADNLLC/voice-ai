@@ -32,8 +32,7 @@ SPAM_TAG, BAD_TAG, TALKED_TAG = 'inhouse-spam', 'inhouse-bad-number', 'inhouse-t
 # (day, hour, minute, words). Day 0 goes out as soon as it is a decent hour.
 TEXTS = [
     (0, 0, 0, "Hi {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. Thanks for "
-              "reaching out. What's going on with the contract that had you looking for help? "
-              "Reply STOP to opt out."),
+              "reaching out. What's going on with the contract that had you looking for help?"),
     (1, 10, 30, "Hi {first}, Hailey at INHOUSE. Is there a contract you need to sign soon, or are "
                 "you getting ahead of the next one? A contract manager can go through it with you "
                 "free, about 15 minutes. {times}"),

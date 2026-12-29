@@ -16,6 +16,7 @@ import hmac
 import json
 import os
 import re
+import sys
 import threading
 import time
 from datetime import datetime, timedelta
@@ -23,6 +24,7 @@ from datetime import datetime, timedelta
 import requests
 
 import guard
+import inhouse_followup as followup
 
 try:
     from zoneinfo import ZoneInfo
@@ -57,7 +59,7 @@ FROM_NUMBER = os.environ.get('INHOUSE_FROM_NUMBER', '+17206054003')
 CONSENT_TAG = 'inhouse-call-ok'
 DIALED_TAG = 'inhouse-dialed'
 DNC_TAG = 'inhouse-dnc'
-MAX_DIALS_PER_DAY = int(os.environ.get('INHOUSE_MAX_DIALS', '15'))
+MAX_DIALS_PER_DAY = int(os.environ.get('INHOUSE_MAX_DIALS', '60'))
 FORMS = {'risk-score', 'inhouse-inquiry'}
 
 _lock = threading.RLock()
@@ -380,7 +382,31 @@ def book(args, call):
 
 # ── after the call ──────────────────────────────────────────────────────────
 
+# Retell's reasons for a number that can never be reached.
+DEAD_NUMBER = {'invalid_destination'}
+
+
+def is_test_call(call):
+    return call.get('call_type') == 'web_call'
+
+
+def real_talk(call):
+    """A person, not a voicemail, talked with Hailey for a while."""
+    if (call.get('call_analysis') or {}).get('in_voicemail'):
+        return False
+    if call.get('disconnection_reason') in ('voicemail_reached', 'dial_no_answer', 'dial_busy'):
+        return False
+    ms = call.get('duration_ms') or max(0, (call.get('end_timestamp') or 0) - (call.get('start_timestamp') or 0))
+    return ms >= 45000
+
+
 def call_finished(event, call):
+    if event == 'call_ended' and not is_test_call(call) and call.get('disconnection_reason') in DEAD_NUMBER:
+        cid = (call.get('metadata') or {}).get('contact_id')
+        if cid:
+            ghl('POST', f'/contacts/{cid}/tags', body={'tags': ['inhouse', followup.BAD_TAG]})
+            add_note(cid, "Hailey couldn't reach this number, it doesn't look real. Calls and texts stopped.")
+        return {'success': True, 'bad_number': True}
     if event != 'call_analyzed':
         return {'success': True, 'ignored': event}
     call_id = call.get('call_id') or ''
@@ -416,6 +442,13 @@ def call_finished(event, call):
         set_stage(cid, 'not_now', first)
     elif not upcoming_appointment(cid):
         set_stage(cid, 'following_up', first)
+        if real_talk(call):
+            # They've talked. Texts and emails go on, but no more ringing their phone.
+            ghl('POST', f'/contacts/{cid}/tags', body={'tags': ['inhouse', followup.TALKED_TAG]})
+            followup.tell_owner(sys.modules[__name__],
+                                f'Hailey talked with {first or "an INHOUSE lead"} {phone} but they '
+                                "didn't book. Worth a call from you. "
+                                + clean(analysis.get('call_summary'), 300))
     return {'success': True}
 
 
@@ -449,6 +482,14 @@ def website_lead(payload):
     names = clean(data.get('name'), 100).split(' ', 1)
     company = clean(data.get('company'), 120)
     consent = bool(phone) and clean(data.get('call-consent')).lower() in ('yes', 'on', 'true')
+    if followup.is_spam(data.get('message'), data.get('name'), data.get('company')):
+        # Kept so nothing is lost, but out of the pipeline and never contacted.
+        cid = save_contact(names[0], names[1] if len(names) > 1 else '', company, email, phone,
+                           tags=[followup.SPAM_TAG], source=f'INHOUSE website: {form}')
+        if cid:
+            add_note(cid, 'Looks like a sales pitch, not a lead: ' + clean(data.get('message'), 800))
+        log('website form looked like spam')
+        return {'success': True, 'spam': True}
     cid = save_contact(names[0], names[1] if len(names) > 1 else '', company, email, phone,
                        tags=[CONSENT_TAG] if consent else [], source=f'INHOUSE website: {form}')
     if not cid:
@@ -461,19 +502,13 @@ def website_lead(payload):
     return {'success': True}
 
 
-def dial(contact):
-    """Call one website lead, once. The tag goes on first so a crash can't redial."""
-    cid, phone = contact.get('id'), phone_e164(contact.get('phone'))
-    tags = {str(t).lower() for t in contact.get('tags') or []}
-    if (not cid or not phone or CONSENT_TAG not in tags or contact.get('dnd')
-            or tags & {DIALED_TAG, DNC_TAG} or not good_time_to_call(phone)):
-        return False
+def place_call(contact, phone):
+    """Start one Hailey call. inhouse_followup.py decides who and when."""
     today = now().strftime('%Y-%m-%d')
     if _dials['day'] != today:
         _dials.update(day=today, n=0)
     if _dials['n'] >= MAX_DIALS_PER_DAY:
-        return False
-    if not ghl('POST', f'/contacts/{cid}/tags', body={'tags': [DIALED_TAG]})[0]:
+        log('daily dial limit reached')
         return False
     _dials['n'] += 1
     try:
@@ -481,36 +516,22 @@ def dial(contact):
             'Authorization': 'Bearer ' + os.environ.get('RETELL_API_KEY', '')}, json={
             'from_number': FROM_NUMBER, 'to_number': phone,
             'override_agent_id': OUTBOUND_AGENT,
-            'metadata': {'brand': 'inhouse', 'contact_id': cid},
+            'metadata': {'brand': 'inhouse', 'contact_id': contact.get('id')},
             'retell_llm_dynamic_variables': {
                 'first_name': clean(contact.get('firstName'), 60).title() or 'there',
                 'company': clean(contact.get('companyName'), 120)}})
-        log(f'dialed website lead -> {r.status_code}')
+        log(f'dialed lead -> {r.status_code}')
         return r.status_code in (200, 201)
     except requests.RequestException as e:
         log(f'dial failed: {type(e).__name__}')
         return False
 
 
-def dial_waiting_leads():
-    ok, data = ghl('GET', '/opportunities/search', params={
-        'location_id': LOCATION_ID, 'pipeline_id': PIPELINE_ID,
-        'pipeline_stage_id': STAGE['new'], 'status': 'open', 'limit': 50})
-    for opp in (data.get('opportunities') or []) if ok else []:
-        tags = {str(t).lower() for t in (opp.get('contact') or {}).get('tags') or []}
-        if tags and (CONSENT_TAG not in tags or DIALED_TAG in tags):
-            continue
-        ok2, c = ghl('GET', f'/contacts/{opp.get("contactId")}')
-        if ok2:
-            dial(c.get('contact') or {})
-
-
 def _loop():
     while True:
         time.sleep(60)
         try:
-            if calling_on():
-                dial_waiting_leads()
+            followup.tick(sys.modules[__name__])
         except Exception as e:
             log(f'loop error: {type(e).__name__}')
 

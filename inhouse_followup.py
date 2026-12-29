@@ -1,0 +1,389 @@
+"""INHOUSE follow-up: calls, texts and emails to people who asked for help, until they
+book, reply, or say stop. inhouse.py runs tick() once a minute.
+
+- Calls: 8:05 AM, 12:15 PM and 5:15 PM in the lead's own time, for CALL_DAYS days.
+- Calls and texts go only to people who ticked "call or text me". Emails go to every lead.
+- What has been sent is written to the contact BEFORE each send, so a restart can skip
+  a message but can never send one twice.
+"""
+import html
+import json
+import os
+import re
+from datetime import datetime, timedelta
+
+import guard
+
+LOG_FIELD = os.environ.get('INHOUSE_LOG_FIELD', 'vw9QF13ZXR0NmhSfux2O')
+TEXT_FROM = os.environ.get('INHOUSE_TEXT_FROM', '+17202622327')
+OWNER_CONTACT = os.environ.get('INHOUSE_OWNER_CONTACT', 'RPMipVAg8l9kPrOpFOrT')
+# Emails stay off until inhousecontract.com is a verified sender in GoHighLevel.
+EMAIL_FROM = os.environ.get('INHOUSE_EMAIL_FROM', '')
+BOOK_URL = 'https://api.leadconnectorhq.com/widget/booking/zgjjGlRbVqQdZsYv1hVS'
+ADDRESS = '9888 W Belleview Ave, Denver, CO 80123'
+
+CALL_TIMES = ((8, 5), (12, 15), (17, 15))
+CALL_WINDOW = 25   # minutes a call slot stays open
+CALL_DAYS = 5      # days with calls, Sundays and holidays not counted
+MAX_CALLS_DAY = 3
+SPAM_TAG, BAD_TAG, TALKED_TAG = 'inhouse-spam', 'inhouse-bad-number', 'inhouse-talked'
+
+# (day, hour, minute, words). Day 0 goes out as soon as it is a decent hour.
+TEXTS = [
+    (0, 0, 0, "Hi {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. Thanks for "
+              "reaching out. What's going on with the contract that had you looking for help? "
+              "Reply STOP to opt out."),
+    (1, 10, 30, "Hi {first}, Hailey at INHOUSE. Is there a contract you need to sign soon, or are "
+                "you getting ahead of the next one? A contract manager can go through it with you "
+                "free, about 15 minutes. {times}"),
+    (2, 13, 30, "Quick one, {first}. When a contract comes in now, who reads it before it's "
+                "signed? Is that you, or does somebody help you with it?"),
+    (4, 10, 30, "{first}, has a contract ever cost you after you signed it? Slow pay, or a change "
+                "nobody would approve? Happy to look at the next one with you, free. {times}"),
+    (7, 13, 30, "Hi {first}, Hailey at INHOUSE. Did you get that contract figured out, or is it "
+                "still sitting there?"),
+    (10, 10, 30, "{first}, if we could show you what to ask for before you sign, would that help? "
+                 "It's a free 15 minute call. {times}"),
+    (14, 13, 30, "Hi {first}, I don't want to bug you. Should I close this out for now, or is "
+                 "it still worth a quick call? Either way is fine."),
+]
+
+# (day, hour, minute, subject, paragraphs)
+EMAILS = [
+    (0, 0, 0, 'got your note', [
+        "Thanks for reaching out. We're glad you did.",
+        "What's going on with the contract that had you looking for help? Is it something you need "
+        "to sign soon, or are you getting ahead of the next one?",
+        "Either way, we're here to help. One of our contract managers can go through it with you, "
+        "free, in about 15 minutes. You'll hear in plain English how you get paid, who approves "
+        "changes, and what you're on the hook for."]),
+    (1, 9, 30, 'who reads it first?', [
+        "Quick question for you. When a contract comes in now, who reads it before it's signed? Is "
+        "that you, at night, after everything else is done?",
+        "That's how it goes for a lot of contractors. If a second set of eyes would help, that's "
+        "what we're here for. Pick a time and we'll call you."]),
+    (3, 9, 30, 'the part about getting paid', [
+        "If you have the contract handy, find the part that says when you get paid. Does it say "
+        "you get paid after the owner pays them?",
+        "What would it do to you if that took 90 days?",
+        "It's a common line, and there's often a better way to write it. We're happy to show you "
+        "what to ask for."]),
+    (6, 9, 30, 'when the job changes', [
+        "When somebody on site asks your crew to do something extra, what happens next? Do they "
+        "wait for signed paper, or get it done and sort it out later?",
+        "Most contracts have a deadline for telling them in writing. Miss it and you may not get "
+        "paid for the work. Want us to find that deadline in yours?"]),
+    (10, 9, 30, 'would this help?', [
+        "If you knew before signing which three things to ask for, would that make the next job "
+        "easier?",
+        "That's what the call is for. It's free, it takes about 15 minutes, and you don't have to "
+        "buy anything. If you want more help after that, it starts at $250 a contract."]),
+    (15, 9, 30, 'still on your desk?', [
+        "Did you get that contract figured out, or is it still sitting there?",
+        "If it's done, good. If it isn't, send us a time that works and we'll help you get "
+        "through it."]),
+    (22, 9, 30, 'the next one', [
+        "Even if the last contract is behind you, there's usually another one coming. Do you know "
+        "yet what you'd want to be different in it?",
+        "We're happy to talk it through before it lands on your desk."]),
+    (30, 9, 30, 'should we close this out?', [
+        "We haven't been able to connect, so we'll stop emailing after this one.",
+        "If a contract ever lands on your desk and you'd like somebody to go through it with you, "
+        "just reply here. We're happy to help."]),
+]
+
+SPAM = re.compile(
+    r'\bseo\b|(1st|first|top)\s+page\s+(of|on)|on\s+google\s+(1st|first)|google\s+rank|backlink|'
+    r'guest\s+post|rank(ing)?\s+(your|on\s+google)|(re)?design\s+your\s+website|'
+    r'web\s*(site)?\s+(design|development)\s+(company|services|agency)|crypto|casino', re.I)
+
+
+def is_spam(*parts):
+    return bool(SPAM.search(' '.join(str(p or '') for p in parts)))
+
+
+# ── what has already gone out ───────────────────────────────────────────────
+
+def read_state(contact):
+    for f in contact.get('customFields') or []:
+        if f.get('id') == LOG_FIELD:
+            try:
+                s = json.loads(f.get('value') or '')
+                return s if isinstance(s, dict) and s.get('start') else None
+            except (ValueError, TypeError):
+                return {'start': '', 'broken': True}
+    return None
+
+
+def save_state(ih, cid, state):
+    return ih.ghl('PUT', f'/contacts/{cid}', body={
+        'customFields': [{'id': LOG_FIELD, 'value': json.dumps(state, separators=(',', ':'))}]})[0]
+
+
+# ── time ────────────────────────────────────────────────────────────────────
+
+def lead_zone(phone):
+    """Unknown area codes run on Pacific time: 8:05 there is 11:05 in the East, and
+    5:15 is 8:15, so every slot is a legal hour wherever they are."""
+    if not phone:
+        return 'America/Denver'
+    return guard._AREA_ZONE.get(guard.digits(phone)[:3], 'America/Los_Angeles')
+
+
+def quiet_day(d):
+    return d.weekday() == 6 or (d.month, d.day) in ((1, 1), (7, 4), (12, 25))
+
+
+def due_at(start_local, day, hour, minute):
+    d = start_local.date() + timedelta(days=day)
+    while day and quiet_day(d):
+        d += timedelta(days=1)
+    if not day:
+        return start_local
+    return start_local.replace(year=d.year, month=d.month, day=d.day, hour=hour, minute=minute,
+                               second=0, microsecond=0)
+
+
+def text_hours(local):
+    return not quiet_day(local) and 8 <= 8 <= local.hour < 20
+
+
+def working_days(first, today):
+    """Which calling day today is, starting at 1."""
+    n, d = 0, first
+    while d <= today:
+        n += not quiet_day(d)
+        d += timedelta(days=1)
+    return n
+
+
+# ── words ───────────────────────────────────────────────────────────────────
+
+def clock(t):
+    return t.strftime('%a %b ') + str(t.day) + ' at ' + t.strftime('%I:%M %p').lstrip('0')
+
+
+def fill_text(ih, words, first, zone):
+    """Returns (words, offered start times)."""
+    if '{times}' not in words:
+        return words.format(first=first), []
+    two = ih.two_choices(ih.open_slots() or [])
+    if len(two) < 2:
+        return words.format(first=first, times='What day works for you?'), []
+    a, b = (clock(t.astimezone(guard._zone(zone))) for t in two)
+    return (words.format(first=first, times=f'We have 1) {a} or 2) {b} your time. '
+                                            'Reply 1 or 2 and you\'re set.'),
+            [t.isoformat(timespec='seconds') for t in two])
+
+
+def email_html(first, paragraphs):
+    p = ''.join(f'<p>{html.escape(x)}</p>' for x in paragraphs)
+    return (f'<div style="font:16px/1.55 Arial,sans-serif;color:#171717;max-width:560px">'
+            f'<p>Hi {html.escape(first)},</p>{p}'
+            f'<p><a href="{BOOK_URL}" style="color:#171717">Pick a time that works for you</a>, '
+            'or just reply to this email.</p>'
+            '<p>INHOUSE Contract Group<br>720-605-4003<br>inhousecontract.com</p>'
+            f'<p style="font-size:12px;color:#666">{ADDRESS}<br>'
+            'You asked for help on our website or Facebook page. '
+            'Reply "stop" and we won\'t email again.</p></div>')
+
+
+# ── sending ─────────────────────────────────────────────────────────────────
+
+def send_text(ih, cid, words):
+    return ih.ghl('POST', '/conversations/messages', body={
+        'type': 'SMS', 'contactId': cid, 'message': words, 'fromNumber': TEXT_FROM})[0]
+
+
+def send_email(ih, cid, subject, body):
+    return ih.ghl('POST', '/conversations/messages', body={
+        'type': 'Email', 'contactId': cid, 'subject': subject, 'html': body,
+        'emailFrom': f'INHOUSE Contract Group <{EMAIL_FROM}>'})[0]
+
+
+def tell_owner(ih, words):
+    if not send_text(ih, OWNER_CONTACT, words[:600]):
+        ih.log('owner alert failed')
+
+
+# ── replies ─────────────────────────────────────────────────────────────────
+
+def latest_reply(ih, cid, since):
+    """(read ok, their newest text or email since the follow-up started)."""
+    ok, data = ih.ghl('GET', '/conversations/search', params={
+        'locationId': ih.LOCATION_ID, 'contactId': cid})
+    if not ok:
+        return False, None
+    newest = None
+    for conv in data.get('conversations') or []:
+        ok, got = ih.ghl('GET', f'/conversations/{conv["id"]}/messages', params={'limit': 50})
+        if not ok:
+            return False, None
+        box = got.get('messages') or {}
+        for m in (box.get('messages') if isinstance(box, dict) else box) or []:
+            kind = str(m.get('messageType') or m.get('type') or '').upper()
+            t = ih.parse_time(m.get('dateAdded'))
+            if (m.get('direction') == 'inbound' and 'CALL' not in kind and t and t > since
+                    and (newest is None or t > newest[0])):
+                newest = (t, str(m.get('body') or '').strip(), str(m.get('id') or ''))
+    return True, newest
+
+
+STOP = re.compile(r'^\W*(stop|stopall|unsubscribe|cancel|end|quit|no|no thanks|not interested|'
+                  r'remove me|leave me alone)\b', re.I)
+
+
+def handle_reply(ih, contact, state, reply, zone):
+    cid, words = contact['id'], reply[1]
+    first = ih.clean(contact.get('firstName'), 60).title() or 'there'
+    who = ' '.join(x for x in (first, ih.clean(contact.get('lastName'), 60).title(),
+                               ih.clean(contact.get('companyName'), 80)) if x)
+    phone = ih.phone_e164(contact.get('phone'))
+    pick = re.match(r'^\W*(?:option\s*)?([12])\b\W*$', words, re.I)
+    offered = state.get('offered') or []
+    if pick and len(offered) == 2 and phone:
+        got = ih.book({'first_name': first, 'last_name': contact.get('lastName'),
+                       'company': contact.get('companyName'), 'email': contact.get('email'),
+                       'phone': phone, 'start_time': offered[int(pick.group(1)) - 1]},
+                      {'direction': 'outbound', 'to_number': phone, 'call_id': 'text-' + reply[2]})
+        if got.get('success'):
+            when = clock(ih.parse_time(offered[int(pick.group(1)) - 1]).astimezone(guard._zone(zone)))
+            state['done'] = 'booked by text'
+            save_state(ih, cid, state)
+            send_text(ih, cid, f"You're set, {first}. A contract manager will call you {when} your "
+                               'time. If you can, have the contract handy.')
+            return
+    state['done'] = 'said no' if STOP.match(words) else 'replied'
+    if not save_state(ih, cid, state):
+        return
+    ih.set_stage(cid, 'not_now' if state['done'] == 'said no' else 'following_up', who)
+    if state['done'] == 'said no':
+        ih.ghl('POST', f'/contacts/{cid}/tags', body={'tags': ['inhouse', ih.DNC_TAG]})
+    tell_owner(ih, f'INHOUSE lead replied: {who} {phone}. "{words[:300]}" '
+                   'Automatic follow-up has stopped for them.')
+
+
+# ── one lead ────────────────────────────────────────────────────────────────
+
+def channel_off(contact, name):
+    s = (contact.get('dndSettings') or {}).get(name) or {}
+    return bool(contact.get('dnd')) or s.get('status') in ('active', 'permanent')
+
+
+def work(ih, contact, opp_created=None):
+    """Do at most one thing for this lead. Returns what was done."""
+    cid = contact.get('id')
+    tags = {str(t).lower() for t in contact.get('tags') or []}
+    if not cid or 'inhouse' not in tags or tags & {ih.DNC_TAG, SPAM_TAG} or contact.get('dnd'):
+        return None
+    now = ih.now()
+    phone, email = ih.phone_e164(contact.get('phone')), ih.email_ok(contact.get('email'))
+    zone = lead_zone(phone)
+    local = now.astimezone(guard._zone(zone))
+    first = ih.clean(contact.get('firstName'), 60).title() or 'there'
+    state = read_state(contact)
+
+    if state is None:
+        created = ih.parse_time(opp_created) if opp_created else now
+        if not created or now - created > timedelta(days=2):
+            return None  # older than this engine, never message them out of the blue
+        state = {'start': now.isoformat(timespec='seconds'), 'calls': [], 'texts': 0, 'emails': 0}
+        if not save_state(ih, cid, state):
+            return None
+        ok_to_call = ih.CONSENT_TAG in tags and phone
+        tell_owner(ih, f'New INHOUSE lead: {first} {ih.clean(contact.get("lastName"), 60).title()}, '
+                       f'{ih.clean(contact.get("companyName"), 80) or "no company"}. '
+                       f'{phone or "no phone"} {email}. '
+                       + ('Hailey is calling and texting them.' if ok_to_call else
+                          'They did not say yes to calls or texts, so email only.'))
+    if state.get('done') or state.get('broken'):
+        return None
+    start = ih.parse_time(state['start'])
+    if not start:
+        return None
+    s_local = start.astimezone(guard._zone(zone))
+
+    can_phone = bool(phone) and ih.CONSENT_TAG in tags and BAD_TAG not in tags
+    calls = [ih.parse_time(c) for c in state.get('calls') or []]
+    today = [c for c in calls if c and c.astimezone(guard._zone(zone)).date() == local.date()]
+
+    call_due = False
+    if can_phone and TALKED_TAG not in tags and ih.calling_on() and not channel_off(contact, 'Call') \
+            and not quiet_day(local) and guard.good_hour(phone, now) \
+            and working_days(s_local.date(), local.date()) <= CALL_DAYS and len(today) < MAX_CALLS_DAY:
+        recent = any(c and now - c < timedelta(minutes=90) for c in calls)
+        slot = next((1 for h, m in CALL_TIMES
+                     if 0 <= (local.hour * 60 + local.minute) - (h * 60 + m) < CALL_WINDOW), None)
+        # A brand-new lead gets called right away. After that, only at the three set times.
+        fresh = not calls and now - start < timedelta(minutes=30) and 8 <= local.hour < 20
+        call_due = not recent and bool(slot or fresh)
+
+    n, e = int(state.get('texts') or 0), int(state.get('emails') or 0)
+    text_due = (can_phone and not channel_off(contact, 'SMS') and n < len(TEXTS)
+                and text_hours(local) and guard.good_hour(phone, now)
+                and local >= due_at(s_local, *TEXTS[n][:3]))
+    email_due = (bool(EMAIL_FROM and email) and not channel_off(contact, 'Email')
+                 and e < len(EMAILS) and local >= due_at(s_local, *EMAILS[e][:3]))
+    if not (call_due or text_due or email_due):
+        return None
+
+    # Last look before anything goes out: have they booked or answered?
+    if ih.upcoming_appointment(cid):
+        ih.set_stage(cid, 'booked')
+        return 'already booked'
+    ok, reply = latest_reply(ih, cid, start)
+    if not ok:
+        return None
+    if reply:
+        handle_reply(ih, contact, state, reply, zone)
+        return 'reply'
+
+    if text_due:
+        words, offered = fill_text(ih, TEXTS[n][3], first, zone)
+        state['texts'] = n + 1
+        if offered:
+            state['offered'] = offered
+        if save_state(ih, cid, state):
+            ih.log(f'text {n + 1} -> {send_text(ih, cid, words)}')
+            return 'text'
+    elif email_due:
+        state['emails'] = e + 1
+        if save_state(ih, cid, state):
+            ih.log(f'email {e + 1} -> {send_email(ih, cid, EMAILS[e][3], email_html(first, EMAILS[e][4]))}')
+            return 'email'
+    elif call_due:
+        state['calls'] = (state.get('calls') or []) + [now.isoformat(timespec='seconds')]
+        if save_state(ih, cid, state):
+            return 'call' if ih.place_call(contact, phone) else 'call failed'
+    return None
+
+
+def check_replies(ih, contact):
+    """Between sends, still notice a reply within a minute or so."""
+    state = read_state(contact)
+    if not state or state.get('done') or state.get('broken'):
+        return
+    if not (state.get('texts') or state.get('emails')):
+        return
+    start = ih.parse_time(state['start'])
+    ok, reply = latest_reply(ih, contact['id'], start) if start else (False, None)
+    if ok and reply:
+        phone = ih.phone_e164(contact.get('phone'))
+        handle_reply(ih, contact, state, reply, lead_zone(phone))
+
+
+def tick(ih):
+    for stage in ('new', 'following_up'):
+        ok, data = ih.ghl('GET', '/opportunities/search', params={
+            'location_id': ih.LOCATION_ID, 'pipeline_id': ih.PIPELINE_ID,
+            'pipeline_stage_id': ih.STAGE[stage], 'status': 'open', 'limit': 100})
+        for opp in (data.get('opportunities') or []) if ok else []:
+            ok2, got = ih.ghl('GET', f'/contacts/{opp.get("contactId")}')
+            contact = got.get('contact') or {} if ok2 else {}
+            if not contact.get('id'):
+                continue
+            try:
+                if not work(ih, contact, opp.get('createdAt')):
+                    check_replies(ih, contact)
+            except Exception as err:  # one bad lead must never stop the rest
+                ih.log(f'follow-up error: {type(err).__name__}: {err}')

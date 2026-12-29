@@ -184,7 +184,7 @@ def email_html(first, paragraphs):
             'or just reply to this email.</p>'
             '<p>INHOUSE Contract Group<br>720-605-4003<br>inhousecontract.com</p>'
             f'<p style="font-size:12px;color:#666">{ADDRESS}<br>'
-            'You asked for help on our website or Facebook page. '
+            'You asked for help on our website, Facebook or LinkedIn. '
             'Reply "stop" and we won\'t email again.</p></div>')
 
 

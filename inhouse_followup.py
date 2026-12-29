@@ -209,6 +209,30 @@ def tell_owner(ih, words):
 
 # ── replies ─────────────────────────────────────────────────────────────────
 
+AUTO = re.compile(r'^\s*(automatic reply|auto(matic)?[- ]?reply|out of (the )?office|undeliverable|'
+                  r'delivery status|mail delivery)', re.I)
+QUOTED = re.compile(r'(?m)^\s*(On .{5,200}wrote:|From: |-{3,} ?Original|_{10,}|>)')
+
+
+def email_words(ih, message):
+    """What they typed in their newest email. GoHighLevel lists a whole thread as one
+    message whose text is ours. Returns None for an automatic reply."""
+    meta = (message.get('meta') or {}).get('email') or {}
+    ids = meta.get('messageIds') or []
+    ok, data = ih.ghl('GET', f'/conversations/messages/email/{ids[-1]}') if ids else (False, {})
+    mail = data.get('emailMessage') or data if ok else {}
+    if AUTO.match(str(mail.get('subject') or meta.get('subject') or '')):
+        return None
+    if not mail.get('body'):
+        return '(see their email in GoHighLevel)'
+    t = re.sub(r'(?is)<(style|script|head)\b.*?</\1>', ' ', str(mail['body']))
+    t = re.split(r'(?i)<(?:hr\b|blockquote\b|div[^>]*(?:id="?(?:Signature|appendonsend|divRplyFwdMsg)|class="?gmail_quote))', t)[0]
+    t = re.sub(r'(?i)<br\s*/?>|</(p|div|tr|li)>', '\n', t)
+    t = html.unescape(re.sub(r'<[^>]+>', '', t))
+    t = QUOTED.split(t)[0]
+    return re.sub(r'\s*\n\s*', '\n', t).strip() or '(see their email in GoHighLevel)'
+
+
 def latest_reply(ih, cid, since):
     """(read ok, their newest text or email since the follow-up started)."""
     ok, data = ih.ghl('GET', '/conversations/search', params={
@@ -224,9 +248,15 @@ def latest_reply(ih, cid, since):
         for m in (box.get('messages') if isinstance(box, dict) else box) or []:
             kind = str(m.get('messageType') or m.get('type') or '').upper()
             t = ih.parse_time(m.get('dateAdded'))
-            if (m.get('direction') == 'inbound' and 'CALL' not in kind and t and t > since
+            if not (m.get('direction') == 'inbound' and 'CALL' not in kind and t and t > since
                     and (newest is None or t > newest[0])):
-                newest = (t, str(m.get('body') or '').strip(), str(m.get('id') or ''))
+                continue
+            words = str(m.get('body') or '').strip()
+            if 'EMAIL' in kind:
+                words = email_words(ih, m)
+                if words is None:  # an out-of-office note is not an answer
+                    continue
+            newest = (t, words, str(m.get('id') or ''))
     return True, newest
 
 

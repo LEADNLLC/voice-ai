@@ -21,6 +21,8 @@ OWNER_CONTACT = os.environ.get('INHOUSE_OWNER_CONTACT', 'RPMipVAg8l9kPrOpFOrT')
 # Sent through mail.inhousecontract.com, so replies come back into GoHighLevel.
 # Set INHOUSE_EMAIL_FROM to nothing in Railway to switch the emails off.
 EMAIL_FROM = os.environ.get('INHOUSE_EMAIL_FROM', 'contracts@inhousecontract.com')
+# Only the instant 'got your note' goes out from here. John follows up himself from Outlook.
+AUTO_EMAILS = 1
 BOOK_URL = 'https://api.leadconnectorhq.com/widget/booking/zgjjGlRbVqQdZsYv1hVS'
 ADDRESS = '9888 W Belleview Ave, Denver, CO 80123'
 
@@ -284,7 +286,9 @@ def latest_reply(ih, cid, since):
         for m in (box.get('messages') if isinstance(box, dict) else box) or []:
             kind = str(m.get('messageType') or m.get('type') or '').upper()
             t = ih.parse_time(m.get('dateAdded'))
-            if not (m.get('direction') == 'inbound' and 'CALL' not in kind and t and t > since
+            # GoHighLevel logs its own events, like a dead number, as inbound too. Not a reply.
+            if not (m.get('direction') == 'inbound' and 'CALL' not in kind and 'ACTIVITY' not in kind
+                    and t and t > since
                     and (newest is None or t > newest[0])):
                 continue
             words = str(m.get('body') or '').strip()
@@ -391,7 +395,7 @@ def work(ih, contact, opp_created=None):
                 and text_hours(local) and zones.good_hour(phone, now)
                 and local >= due_at(s_local, *TEXTS[n][:3]))
     email_due = (bool(EMAIL_FROM and email) and not channel_off(contact, 'Email')
-                 and e < len(EMAILS) and local >= due_at(s_local, *EMAILS[e][:3]))
+                 and e < min(AUTO_EMAILS, len(EMAILS)) and local >= due_at(s_local, *EMAILS[e][:3]))
     if not (call_due or text_due or email_due):
         return None
 

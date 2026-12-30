@@ -14,7 +14,7 @@ _ONE = {
     AK: '907',
 }
 # (where most people there live, the other side of the line)
-_TWO = {(CHI, DEN): '308 605 620 701 785', (CHI, NY): '219 270 364 448 850',
+_TWO = {(CHI, DEN): '308 605 620 785', (CHI, NY): '219 270 364 448 850',
         (NY, CHI): '423 574 606 812 906 930', (DEN, LA): '208 986', (LA, DEN): '541'}
 _ORDER = (NY, CHI, DEN, 'America/Phoenix', LA, AK, 'Pacific/Honolulu')
 _ALL = {a: (z,) for z, areas in _ONE.items() for a in areas.split()}

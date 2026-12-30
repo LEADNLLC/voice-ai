@@ -67,44 +67,50 @@ VOICEMAIL_DAYS = 2  # one voicemail a day at most, on the first calling days onl
 EMAILS = [
     (0, 0, 0, 'got your note', [
         "Thanks for reaching out. We're glad you did.",
-        "What's going on with the contract that had you looking for help? Is it something you need "
-        "to sign soon, or are you getting ahead of the next one?",
-        "Either way, we're here to help. One of our contract managers can go through it with you, "
-        "free, in about 15 minutes. You'll hear in plain English how you get paid, who approves "
-        "changes, and what you're on the hook for."]),
-    (1, 9, 30, 'who reads it first?', [
-        "Quick question for you. When a contract comes in now, who reads it before it's signed? Is "
-        "that you, at night, after everything else is done?",
-        "That's how it goes for a lot of contractors. If a second set of eyes would help, that's "
-        "what we're here for. Pick a time and we'll call you."]),
+        "What's going on with your contracts right now? Is there one you need to sign soon, or do "
+        "they come in pretty steady?",
+        "If it's just one, we'll go through it with you, free, in about 15 minutes. If they keep "
+        "coming, we can be the team that reads them for you every month. Either way, just tell us "
+        "what would help."]),
+    (1, 9, 30, 'who reads them now?', [
+        "When a contract comes in, who reads it before it's signed? Is that you, at night, after "
+        "everything else is done?",
+        "That's how it goes at a lot of companies. Nobody started a construction business to read "
+        "contracts.",
+        "If you'd like some of that time back, that's what we're here for."]),
     (3, 9, 30, 'the part about getting paid', [
-        "If you have the contract handy, find the part that says when you get paid. Does it say "
-        "you get paid after the owner pays them?",
-        "What would it do to you if that took 90 days?",
-        "It's a common line, and there's often a better way to write it. We're happy to show you "
-        "what to ask for."]),
+        "Here's something you can check on your own, no call needed. Find the part of your contract "
+        "that says when you get paid. Does it say you get paid after the owner pays them?",
+        "If it does, ask them what happens if the owner is late. It's a fair question, and it's a "
+        "lot easier to ask before you sign.",
+        "If you'd like us to look at it with you, send it over or pick a time."]),
     (6, 9, 30, 'when the job changes', [
-        "When somebody on site asks your crew to do something extra, what happens next? Do they "
-        "wait for signed paper, or get it done and sort it out later?",
-        "Most contracts have a deadline for telling them in writing. Miss it and you may not get "
-        "paid for the work. Want us to find that deadline in yours?"]),
-    (10, 9, 30, 'would this help?', [
-        "If you knew before signing which three things to ask for, would that make the next job "
-        "easier?",
-        "That's what the call is for. It's free, it takes about 15 minutes, and you don't have to "
-        "buy anything. If you want more help after that, it starts at $250 a contract."]),
-    (15, 9, 30, 'still on your desk?', [
-        "Did you get that contract figured out, or is it still sitting there?",
-        "If it's done, good. If it isn't, send us a time that works and we'll help you get "
-        "through it."]),
+        "When somebody on site asks your crew to do something extra, who writes it down?",
+        "Most contracts give you a set number of days to put it in writing, and it's easy to miss "
+        "when you're busy building. It helps to write that number on the front of the job folder.",
+        "If you'd rather have somebody keep track of it for you, that's part of what we do every "
+        "month."]),
+    (10, 9, 30, 'what a month looks like', [
+        "You might be wondering what having a contracts team every month really means. It's pretty "
+        "simple.",
+        "You send us the contracts as they come in. We read them, tell you in everyday words what "
+        "to watch for, and give you a short list of what to ask for. We help with the change orders "
+        "and dates after that. It's the same people every time, so they get to know how you work.",
+        "If you only need one looked at now and then, that's fine too. What would help you most?"]),
+    (15, 9, 30, 'how are the contracts going?', [
+        "Just checking in. Did you get that contract figured out, or is it still sitting there?",
+        "If it's done, good. If something in it is bugging you, reply and tell us what it is. We're "
+        "happy to help."]),
     (22, 9, 30, 'the next one', [
-        "Even if the last contract is behind you, there's usually another one coming. Do you know "
-        "yet what you'd want to be different in it?",
-        "We're happy to talk it through before it lands on your desk."]),
-    (30, 9, 30, 'should we close this out?', [
-        "We haven't been able to connect, so we'll stop emailing after this one.",
+        "There's usually another contract coming. If you could change one thing about how the last "
+        "one went, what would it be?",
+        "We'd like to hear it. Sometimes just talking it through helps, and it's free."]),
+    (30, 9, 30, 'our last email', [
+        "We don't want to fill up your inbox, so this is the last one from us.",
         "If a contract ever lands on your desk and you'd like somebody to go through it with you, "
-        "just reply here. We're happy to help."]),
+        "or you'd like a team doing that every month, just reply here. We're happy to help "
+        "anytime.",
+        "Hope work's going good."]),
 ]
 
 SPAM = re.compile(

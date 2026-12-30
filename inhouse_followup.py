@@ -61,6 +61,8 @@ SOON_TEXTS = {
        "It's free, about 15 minutes. And if you'd like a team reading every one after that, we can "
        "do that each month too. {times}",
 }
+# Texts leave from a GoHighLevel number that isn't set to ring anyone. Hailey answers this one.
+CALL_LINE = '\n\nYou can reply here, or call us at 720-605-4003.'
 VOICEMAIL_DAYS = 2  # one voicemail a day at most, on the first calling days only
 
 # (day, hour, minute, subject, paragraphs)
@@ -325,7 +327,7 @@ def handle_reply(ih, contact, state, reply, zone):
             state['done'] = 'booked by text'
             save_state(ih, cid, state)
             send_text(ih, cid, f"You're set, {first}. A contract manager will call you {when} "
-                               f'{ih.zone_name(theirs)}. If you can, have the contract handy.')
+                               f'{ih.zone_name(theirs)}. If you can, have the contract handy.' + CALL_LINE)
             return
     state['done'] = 'said no' if STOP.match(words) else 'replied'
     if not save_state(ih, cid, state):
@@ -419,7 +421,7 @@ def work(ih, contact, opp_created=None):
         if offered:
             state['offered'] = offered
         if save_state(ih, cid, state):
-            ih.log(f'text {n + 1} -> {send_text(ih, cid, words)}')
+            ih.log(f'text {n + 1} -> {send_text(ih, cid, words + CALL_LINE)}')
             return 'text'
     elif email_due:
         state['emails'] = e + 1

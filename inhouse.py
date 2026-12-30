@@ -502,8 +502,12 @@ def website_lead(payload):
     return {'success': True}
 
 
-def place_call(contact, phone):
-    """Start one Hailey call. inhouse_followup.py decides who and when."""
+RING_MS = 45000  # Retell stops at 30 seconds by default, often just before voicemail
+
+
+def place_call(contact, phone, voicemail=''):
+    """Start one Hailey call. inhouse_followup.py decides who and when, and what to say
+    if it reaches voicemail. With no words given she hangs up instead of leaving one."""
     today = now().strftime('%Y-%m-%d')
     if _dials['day'] != today:
         _dials.update(day=today, n=0)
@@ -511,16 +515,26 @@ def place_call(contact, phone):
         log('daily dial limit reached')
         return False
     _dials['n'] += 1
+    body = {
+        'from_number': FROM_NUMBER, 'to_number': phone,
+        'override_agent_id': OUTBOUND_AGENT,
+        'agent_override': {'agent': {
+            'ring_duration_ms': RING_MS,
+            'voicemail_option': {'action': {'type': 'static_text', 'text': voicemail}
+                                 if voicemail else {'type': 'hangup'}}}},
+        'metadata': {'brand': 'inhouse', 'contact_id': contact.get('id')},
+        'retell_llm_dynamic_variables': {
+            'first_name': clean(contact.get('firstName'), 60).title() or 'there',
+            'company': clean(contact.get('companyName'), 120)}}
     try:
-        r = requests.post(f'{RETELL_BASE}/v2/create-phone-call', timeout=15, headers={
-            'Authorization': 'Bearer ' + os.environ.get('RETELL_API_KEY', '')}, json={
-            'from_number': FROM_NUMBER, 'to_number': phone,
-            'override_agent_id': OUTBOUND_AGENT,
-            'metadata': {'brand': 'inhouse', 'contact_id': contact.get('id')},
-            'retell_llm_dynamic_variables': {
-                'first_name': clean(contact.get('firstName'), 60).title() or 'there',
-                'company': clean(contact.get('companyName'), 120)}})
-        log(f'dialed lead -> {r.status_code}')
+        for _ in range(2):
+            r = requests.post(f'{RETELL_BASE}/v2/create-phone-call', timeout=15, json=body, headers={
+                'Authorization': 'Bearer ' + os.environ.get('RETELL_API_KEY', '')})
+            log(f'dialed lead -> {r.status_code}')
+            # Rejected as badly formed means no call was placed, so try once without the extras.
+            if r.status_code in (400, 422) and body.pop('agent_override', None):
+                continue
+            break
         return r.status_code in (200, 201)
     except requests.RequestException as e:
         log(f'dial failed: {type(e).__name__}')

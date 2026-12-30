@@ -30,23 +30,37 @@ MAX_CALLS_DAY = 3
 SPAM_TAG, BAD_TAG, TALKED_TAG = 'inhouse-spam', 'inhouse-bad-number', 'inhouse-talked'
 
 # (day, hour, minute, words). Day 0 goes out as soon as it is a decent hour.
+# The point is a team that reads their contracts every month, offered as help, not a pitch.
 TEXTS = [
     (0, 0, 0, "Hi {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. Thanks for "
-              "reaching out. What's going on with the contract that had you looking for help?"),
-    (1, 10, 30, "Hi {first}, Hailey at INHOUSE. Is there a contract you need to sign soon, or are "
-                "you getting ahead of the next one? A contract manager can go through it with you "
-                "free, about 15 minutes. {times}"),
-    (2, 13, 30, "Quick one, {first}. When a contract comes in now, who reads it before it's "
-                "signed? Is that you, or does somebody help you with it?"),
-    (4, 10, 30, "{first}, has a contract ever cost you after you signed it? Slow pay, or a change "
-                "nobody would approve? Happy to look at the next one with you, free. {times}"),
-    (7, 13, 30, "Hi {first}, Hailey at INHOUSE. Did you get that contract figured out, or is it "
-                "still sitting there?"),
-    (10, 10, 30, "{first}, if we could show you what to ask for before you sign, would that help? "
-                 "It's a free 15 minute call. {times}"),
-    (14, 13, 30, "Hi {first}, I don't want to bug you. Should I close this out for now, or is "
-                 "it still worth a quick call? Either way is fine."),
+              "reaching out. Is there one contract on your mind right now, or do they come in "
+              "pretty steady?"),
+    (1, 10, 30, "Hi {first}, Hailey at INHOUSE. We can look at just one contract, or be the team "
+                "that reads every one for you, month after month. Which would help you more?"),
+    (2, 13, 30, "Hey {first}, who reads the contracts at your place now? Is that you, at night, "
+                "after everything else is done?"),
+    (4, 10, 30, "{first}, if you had a contracts team behind you every month, what would you hand "
+                "off first? Reading them, chasing change orders, or keeping track of dates? Happy "
+                "to talk it through, free. {times}"),
+    (7, 13, 30, "Hi {first}, Hailey at INHOUSE. How are the contracts going? If one's giving you "
+                "trouble, tell us what's going on and we'll help where we can."),
+    (10, 10, 30, "{first}, would it help to have the same people read your contracts every month, "
+                 "so they already know how you work? No pressure either way. We can talk it "
+                 "through for 15 minutes, free. {times}"),
+    (14, 13, 30, "Hi {first}, I don't want to bug you, so this is my last text. If you ever want a "
+                 "hand with your contracts, one or all of them, just reply here. Hope work's going "
+                 "good."),
 ]
+# People who said they're signing this week need help with that one first.
+SIGN_FIELD = os.environ.get('INHOUSE_SIGN_FIELD', 'RKn3ATtJmU3ABD2zBhCK')
+SOON_TEXTS = {
+    0: "Hi {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. Thanks for reaching "
+       "out. You said you're signing a contract this week. How are you feeling about it?",
+    1: "Hi {first}, Hailey at INHOUSE. Want us to read that contract with you before you sign it? "
+       "It's free, about 15 minutes. And if you'd like a team reading every one after that, we can "
+       "do that each month too. {times}",
+}
+VOICEMAIL_DAYS = 2  # one voicemail a day at most, on the first calling days only
 
 # (day, hour, minute, subject, paragraphs)
 EMAILS = [
@@ -161,6 +175,24 @@ def working_days(first, today):
 
 def clock(t):
     return t.strftime('%a %b ') + str(t.day) + ' at ' + t.strftime('%I:%M %p').lstrip('0')
+
+
+def signing_this_week(contact, start, now):
+    """They ticked "This week" on the form, and that week isn't over."""
+    said = next((str(f.get('value') or '') for f in contact.get('customFields') or []
+                 if f.get('id') == SIGN_FIELD), '')
+    return said.strip().lower() == 'this week' and now - start < timedelta(days=6)
+
+
+def voicemail_words(first, soon):
+    hi = f'Hi {first}' if first and first != 'there' else 'Hi there'
+    why = ("You asked for help with a contract you're signing this week. We'll go through it with "
+           "you for free.") if soon else (
+           "You asked for some help with your contracts. We're happy to go through one with you "
+           "for free, or talk about helping every month.")
+    return (f"{hi}, it's Hailey, the AI assistant at INHOUSE Contract Group. {why} Call us back at "
+            "seven two zero, six zero five, four zero zero three, or just reply to our text. "
+            "Hope your day's going good.")
 
 
 def fill_text(ih, words, first, zone):
@@ -370,7 +402,8 @@ def work(ih, contact, opp_created=None):
         return 'reply'
 
     if text_due:
-        words, offered = fill_text(ih, TEXTS[n][3], first, zone)
+        soon = SOON_TEXTS.get(n) if signing_this_week(contact, start, now) else None
+        words, offered = fill_text(ih, soon or TEXTS[n][3], first, zone)
         state['texts'] = n + 1
         if offered:
             state['offered'] = offered
@@ -385,7 +418,9 @@ def work(ih, contact, opp_created=None):
     elif call_due:
         state['calls'] = (state.get('calls') or []) + [now.isoformat(timespec='seconds')]
         if save_state(ih, cid, state):
-            return 'call' if ih.place_call(contact, phone) else 'call failed'
+            leave = not today and working_days(s_local.date(), local.date()) <= VOICEMAIL_DAYS
+            vm = voicemail_words(first, signing_this_week(contact, start, now)) if leave else ''
+            return 'call' if ih.place_call(contact, phone, vm) else 'call failed'
     return None
 
 

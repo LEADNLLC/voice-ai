@@ -220,7 +220,7 @@ def open_slots(days=10):
 
 
 def slot_json(t, zone=TZ_NAME):
-    return {'start_time': t.isoformat(timespec='seconds'), 'say': say(t, zone)}
+    return {'start_time': t.isoformat(timespec='seconds'), 'say': f'{say(t, zone)} {zone_name(zone)}'}
 
 
 def two_choices(slots):

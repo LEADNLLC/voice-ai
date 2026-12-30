@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 import requests
 
 import guard
+import inhouse_zones as zones
 import inhouse_followup as followup
 
 try:
@@ -171,13 +172,18 @@ def parse_time(value):
 
 _ZONE_NAMES = {'America/New_York': 'Eastern Time', 'America/Chicago': 'Central Time',
                'America/Denver': 'Mountain Time', 'America/Phoenix': 'Arizona time',
-               'America/Los_Angeles': 'Pacific Time', 'Pacific/Honolulu': 'Hawaii time'}
+               'America/Los_Angeles': 'Pacific Time', 'Pacific/Honolulu': 'Hawaii time',
+               'America/Anchorage': 'Alaska time'}
+
+
+def zone_name(zone):
+    return _ZONE_NAMES[zone]
 
 
 def caller_zone(call):
     """Time zone from the caller's area code. Mountain when we can't tell."""
     number = call.get('from_number') if call.get('direction') == 'inbound' else call.get('to_number')
-    return guard._AREA_ZONE.get(guard.digits(number)[:3], TZ_NAME)
+    return zones.home(number) or TZ_NAME
 
 
 def say(t, zone=TZ_NAME):
@@ -400,6 +406,17 @@ def real_talk(call):
     return ms >= 45000
 
 
+NOT_INTERESTED = re.compile(r"\b(not|n't|no longer) (really |that )?interested\b|\bno,? thank(s| you)\b(?! (for|so))|"
+                            r"\b(don't|do not) need (it|this|any|your|help)\b", re.I)
+
+
+def said_no(call):
+    """They told Hailey no thanks and never came around. Last few things they said."""
+    theirs = [str(t.get('content') or '') for t in call.get('transcript_object') or []
+              if t.get('role') == 'user']
+    return any(NOT_INTERESTED.search(t.replace('\u2019', "'")) for t in theirs[-4:])
+
+
 def call_finished(event, call):
     if event == 'call_ended' and not is_test_call(call) and call.get('disconnection_reason') in DEAD_NUMBER:
         cid = (call.get('metadata') or {}).get('contact_id')
@@ -440,6 +457,13 @@ def call_finished(event, call):
         ghl('POST', f'/contacts/{cid}/tags', body={'tags': ['inhouse', DNC_TAG]})
         ghl('PUT', f'/contacts/{cid}', body={'dnd': True})
         set_stage(cid, 'not_now', first)
+    elif not inbound and not upcoming_appointment(cid) and said_no(call):
+        # A no on the phone counts the same as a no by text: everything stops.
+        ghl('POST', f'/contacts/{cid}/tags', body={'tags': ['inhouse', DNC_TAG]})
+        set_stage(cid, 'not_now', first)
+        followup.tell_owner(sys.modules[__name__],
+                            f'{first or "An INHOUSE lead"} {phone} told Hailey no thanks, so all '
+                            'follow-up has stopped. ' + clean(analysis.get('call_summary'), 300))
     elif not upcoming_appointment(cid):
         set_stage(cid, 'following_up', first)
         if real_talk(call):
@@ -458,8 +482,7 @@ def good_time_to_call(phone, t=None):
     """9 AM to 8 PM where they are (9 to 5 on Saturday), never Sunday or a holiday.
     An area code we don't know has to fit those hours on both coasts."""
     t = t or now()
-    zone = guard._AREA_ZONE.get(guard.digits(phone)[:3])
-    for z in [zone] if zone else ['America/New_York', 'America/Los_Angeles']:
+    for z in zones.zones(phone) or ('America/New_York', 'America/Los_Angeles'):
         local = t.astimezone(guard._zone(z))
         if local.weekday() == 6 or (local.month, local.day) in ((1, 1), (12, 25)):
             return False
@@ -525,7 +548,8 @@ def place_call(contact, phone, voicemail=''):
         'metadata': {'brand': 'inhouse', 'contact_id': contact.get('id')},
         'retell_llm_dynamic_variables': {
             'first_name': clean(contact.get('firstName'), 60).title() or 'there',
-            'company': clean(contact.get('companyName'), 120)}}
+            'company': clean(contact.get('companyName'), 120),
+            'signing_this_week': 'yes' if followup.signing_this_week(contact) else 'no'}}
     try:
         for _ in range(2):
             r = requests.post(f'{RETELL_BASE}/v2/create-phone-call', timeout=15, json=body, headers={

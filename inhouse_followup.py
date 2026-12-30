@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timedelta
 
 import guard
+import inhouse_zones as zones
 
 LOG_FIELD = os.environ.get('INHOUSE_LOG_FIELD', 'vw9QF13ZXR0NmhSfux2O')
 TEXT_FROM = os.environ.get('INHOUSE_TEXT_FROM', '+17202622327')
@@ -137,11 +138,8 @@ def save_state(ih, cid, state):
 # ── time ────────────────────────────────────────────────────────────────────
 
 def lead_zone(phone):
-    """Unknown area codes run on Pacific time: 8:05 there is 11:05 in the East, and
-    5:15 is 8:15, so every slot is a legal hour wherever they are."""
-    if not phone:
-        return 'America/Denver'
-    return guard._AREA_ZONE.get(guard.digits(phone)[:3], 'America/Los_Angeles')
+    """The clock calls and texts run on for this lead."""
+    return zones.clock_zone(phone) if phone else 'America/Denver'
 
 
 def quiet_day(d):
@@ -177,10 +175,16 @@ def clock(t):
     return t.strftime('%a %b ') + str(t.day) + ' at ' + t.strftime('%I:%M %p').lstrip('0')
 
 
-def signing_this_week(contact, start, now):
+def signing_this_week(contact, start=None, now=None):
     """They ticked "This week" on the form, and that week isn't over."""
     said = next((str(f.get('value') or '') for f in contact.get('customFields') or []
                  if f.get('id') == SIGN_FIELD), '')
+    if not start:
+        now = datetime.now(guard._zone('America/Denver'))
+        try:
+            start = datetime.fromisoformat((read_state(contact) or {}).get('start') or '')
+        except ValueError:
+            return False
     return said.strip().lower() == 'this week' and now - start < timedelta(days=6)
 
 
@@ -203,7 +207,7 @@ def fill_text(ih, words, first, zone):
     if len(two) < 2:
         return words.format(first=first, times='What day works for you?'), []
     a, b = (clock(t.astimezone(guard._zone(zone))) for t in two)
-    return (words.format(first=first, times=f'We have 1) {a} or 2) {b} your time. '
+    return (words.format(first=first, times=f'We have 1) {a} or 2) {b} {ih.zone_name(zone)}. '
                                             'Reply 1 or 2 and you\'re set.'),
             [t.isoformat(timespec='seconds') for t in two])
 
@@ -310,11 +314,12 @@ def handle_reply(ih, contact, state, reply, zone):
                        'phone': phone, 'start_time': offered[int(pick.group(1)) - 1]},
                       {'direction': 'outbound', 'to_number': phone, 'call_id': 'text-' + reply[2]})
         if got.get('success'):
-            when = clock(ih.parse_time(offered[int(pick.group(1)) - 1]).astimezone(guard._zone(zone)))
+            theirs = zones.home(phone) or ih.TZ_NAME
+            when = clock(ih.parse_time(offered[int(pick.group(1)) - 1]).astimezone(guard._zone(theirs)))
             state['done'] = 'booked by text'
             save_state(ih, cid, state)
-            send_text(ih, cid, f"You're set, {first}. A contract manager will call you {when} your "
-                               'time. If you can, have the contract handy.')
+            send_text(ih, cid, f"You're set, {first}. A contract manager will call you {when} "
+                               f'{ih.zone_name(theirs)}. If you can, have the contract handy.')
             return
     state['done'] = 'said no' if STOP.match(words) else 'replied'
     if not save_state(ih, cid, state):
@@ -372,7 +377,7 @@ def work(ih, contact, opp_created=None):
 
     call_due = False
     if can_phone and TALKED_TAG not in tags and ih.calling_on() and not channel_off(contact, 'Call') \
-            and not quiet_day(local) and guard.good_hour(phone, now) \
+            and not quiet_day(local) and zones.good_hour(phone, now) \
             and working_days(s_local.date(), local.date()) <= CALL_DAYS and len(today) < MAX_CALLS_DAY:
         recent = any(c and now - c < timedelta(minutes=90) for c in calls)
         slot = next((1 for h, m in CALL_TIMES
@@ -383,7 +388,7 @@ def work(ih, contact, opp_created=None):
 
     n, e = int(state.get('texts') or 0), int(state.get('emails') or 0)
     text_due = (can_phone and not channel_off(contact, 'SMS') and n < len(TEXTS)
-                and text_hours(local) and guard.good_hour(phone, now)
+                and text_hours(local) and zones.good_hour(phone, now)
                 and local >= due_at(s_local, *TEXTS[n][:3]))
     email_due = (bool(EMAIL_FROM and email) and not channel_off(contact, 'Email')
                  and e < len(EMAILS) and local >= due_at(s_local, *EMAILS[e][:3]))
@@ -403,7 +408,7 @@ def work(ih, contact, opp_created=None):
 
     if text_due:
         soon = SOON_TEXTS.get(n) if signing_this_week(contact, start, now) else None
-        words, offered = fill_text(ih, soon or TEXTS[n][3], first, zone)
+        words, offered = fill_text(ih, soon or TEXTS[n][3], first, zones.home(phone) or ih.TZ_NAME)
         state['texts'] = n + 1
         if offered:
             state['offered'] = offered

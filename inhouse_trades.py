@@ -1,9 +1,13 @@
-"""What a lead's company does, read from the company name they typed on the form.
+"""What a lead's company does.
 
-Only says a trade when the name itself says it. When it doesn't, the trade is blank and
-Hailey, the texts and the emails ask instead of guessing.
+First choice is what they tapped for "What kind of work do you do?" on the form. Without
+that, the company name, but only when the name itself says it. Otherwise the trade is
+blank and Hailey, the texts and the emails ask instead of guessing.
 """
+import os
 import re
+
+WORK_FIELD = os.environ.get('INHOUSE_WORK_FIELD', 'uZ1CeBj0JXWqs58gP1sb')
 
 # key: (name to look for, the work, the people, a real question from their world)
 TRADES = [
@@ -61,6 +65,14 @@ TRADES = [
     ('gc', r'\bconstruction\b|\bcontract(ing|ors?)\b|\bbuilders?\b|\bbuilding\b|\bhomes\b',
      'construction', 'contractors', "who's stuck reading all the contracts over there, you?"),
 ]
+# Answers on the Facebook form, and which trade above each one means.
+FORM_ANSWERS = {
+    'roofing': 'roofing', 'electrical': 'electrical', 'plumbing': 'plumbing', 'hvac': 'hvac',
+    'concrete or masonry': 'concrete', 'drywall or paint': 'drywall',
+    'framing or carpentry': 'framing', 'dirt work or paving': 'excavation',
+    'steel or welding': 'steel', 'flooring or tile': 'flooring',
+    'landscaping or fencing': 'landscaping', 'remodeling': 'remodeling',
+    'general contractor or builder': 'gc'}
 _RULES = [(k, re.compile(p, re.I), w, who, q) for k, p, w, who, q in TRADES]
 _BLANK = re.compile(r'^(none|no|na|n/?a|self|self[- ]?employed|me|myself|owner|test|company|business|personal|'
                     r'individual|homeowner|retired|unemployed|\W*|\d+)$', re.I)
@@ -79,13 +91,24 @@ def company_name(raw, person=''):
     return ' '.join(w[:1].upper() + w[1:] for w in s.split()) if s == s.lower() else s
 
 
+def form_answer(contact):
+    """What they tapped on the form, or ''. Facebook may send it as roofing_or_tile."""
+    said = next((str(f.get('value') or '') for f in contact.get('customFields') or []
+                 if f.get('id') == WORK_FIELD), '')
+    return re.sub(r'\s+', ' ', re.sub(r'[_/]+', ' ', said)).strip().lower()
+
+
 def profile(contact):
     """{company, trade, people, question}. Anything we don't really know is ''."""
     person = f'{contact.get("firstName") or ""} {contact.get("lastName") or ""}'
-    name = company_name(contact.get('companyName'), person)
+    name, said = company_name(contact.get('companyName'), person), form_answer(contact)
     out = {'company': name, 'trade': '', 'people': '', 'question': ''}
-    for _, rule, work, people, question in _RULES if name else ():
-        if rule.search(name):
-            out.update(trade=work, people=people, question=question)
-            break
+    # The company name may be more exact than the answer, like a painter who tapped
+    # "Drywall or paint", so it goes first when both are about the same thing.
+    named = next((r for r in _RULES if name and r[1].search(name)), None)
+    tapped = next((r for r in _RULES if r[0] == FORM_ANSWERS.get(said)), None) or next(
+        (r for r in _RULES if said and r[1].search(said)), None)
+    pick = named if named and (not tapped or (named[0] != 'gc' and named[1].search(said))) else tapped
+    if pick:
+        out.update(trade=pick[2], people=pick[3], question=pick[4])
     return out

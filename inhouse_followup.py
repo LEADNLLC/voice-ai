@@ -63,7 +63,7 @@ CALL_LINE = '\n\nOr call 720-605-4003.'
 
 # Same texts, written for the company. {company} and {work} come from the form. Three kinds:
 # we know the trade, we only know the company name, or we don't know either.
-COMPANY_TEXTS = False
+COMPANY_TEXTS = True
 HI = "Hey {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. "
 TRADE_TEXTS = {
     0: HI + "Saw you reached out for {company}. What's going on with the contract, is it for a "
@@ -102,7 +102,10 @@ def words_for(n, contact, soon):
     usual, rush = ((TRADE_TEXTS, TRADE_SOON) if who['trade'] else
                    (NAME_TEXTS, NAME_SOON) if who['company'] else (PLAIN_TEXTS, PLAIN_SOON))
     words = (rush.get(n) if soon else None) or (base if soon and n in SOON_TEXTS else usual.get(day, base))
-    for k, v in (('company', who['company']), ('work', who['trade']), ('question', who['question'])):
+    if not who['company']:  # they told us the work but not the company
+        words = words.replace('reached out for {company}', 'reached out')
+    for k, v in (('company', who['company'] or 'your company'), ('work', who['trade']),
+                 ('question', who['question'])):
         words = words.replace('{' + k + '}', v.replace('{', '').replace('}', ''))
     return words
 

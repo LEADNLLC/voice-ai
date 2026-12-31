@@ -21,8 +21,8 @@ OWNER_CONTACT = os.environ.get('INHOUSE_OWNER_CONTACT', 'RPMipVAg8l9kPrOpFOrT')
 # Sent through mail.inhousecontract.com, so replies come back into GoHighLevel.
 # Set INHOUSE_EMAIL_FROM to nothing in Railway to switch the emails off.
 EMAIL_FROM = os.environ.get('INHOUSE_EMAIL_FROM', 'contracts@inhousecontract.com')
-# Only the instant 'got your note' goes out from here. John follows up himself from Outlook.
-AUTO_EMAILS = 1
+# No lead emails go out from GoHighLevel. Every lead email comes from Outlook (contracts@).
+AUTO_EMAILS = 0
 BOOK_URL = 'https://api.leadconnectorhq.com/widget/booking/zgjjGlRbVqQdZsYv1hVS'
 ADDRESS = '9888 W Belleview Ave, Denver, CO 80123'
 

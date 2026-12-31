@@ -621,7 +621,9 @@ def handle_post(path, headers, raw, data):
             return {'success': False, 'error': 'bad request'}
         if path == '/inhouse/lead':
             return website_lead(data)
-        if not from_retell(headers, raw, data):
+        # Before a call starts, Retell puts its id under call_inbound instead of call.
+        proof = {'call': data.get('call_inbound') or {}} if path == '/inhouse/inbound' else data
+        if not from_retell(headers, raw, proof):
             log(f'refused unverified request to {path}')
             if path == '/inhouse/inbound':
                 return {'call_inbound': {'dynamic_variables': who_we_know({})}}

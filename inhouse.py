@@ -29,6 +29,7 @@ import guard
 import inhouse_trades as trades
 import inhouse_zones as zones
 import inhouse_followup as followup
+import inhouse_invites as invites
 
 try:
     from zoneinfo import ZoneInfo
@@ -665,6 +666,10 @@ def place_call(contact, phone, voicemail=''):
 def _loop():
     while True:
         time.sleep(60)
+        try:
+            invites.tick(sys.modules[__name__], followup.send_email)
+        except Exception as e:
+            log(f'invite error: {type(e).__name__}: {e}')
         try:
             followup.tick(sys.modules[__name__])
         except Exception as e:

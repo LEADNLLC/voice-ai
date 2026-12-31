@@ -379,7 +379,8 @@ def handle_reply(ih, contact, state, reply, zone):
             when = clock(ih.parse_time(offered[int(pick.group(1)) - 1]).astimezone(guard._zone(theirs)))
             state['done'] = 'booked by text'
             save_state(ih, cid, state)
-            send_text(ih, cid, f"You're all set, {first}. We'll call you {when} {ih.zone_name(theirs)}." + CALL_LINE)
+            send_text(ih, cid, f"You're all set, {first}. You're on Zoom with us {when} {ih.zone_name(theirs)}. "
+                               "We'll send you the link before it starts." + CALL_LINE)
             return
     state['done'] = 'said no' if STOP.match(words) else 'replied'
     if not save_state(ih, cid, state):

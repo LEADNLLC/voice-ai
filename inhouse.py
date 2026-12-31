@@ -226,14 +226,27 @@ def slot_json(t, zone=TZ_NAME):
     return {'start_time': t.isoformat(timespec='seconds'), 'say': f'{say(t, zone)} {zone_name(zone)}'}
 
 
-def two_choices(slots):
-    """The soonest slot and one on a different day, so the choice is a real one."""
+def soon(slots):
+    """Today and tomorrow, Denver days. If nothing is open then, the next open day."""
     if not slots:
         return []
-    second = next((s for s in slots if s.date() != slots[0].date()), None)
-    if second is None and len(slots) > 1:
-        second = slots[-1]
-    return [slots[0]] + ([second] if second else [])
+    last = now().date() + timedelta(days=1)
+    near = [s for s in slots if s.date() <= last]
+    return near or [s for s in slots if s.date() == slots[0].date()]
+
+
+def two_choices(slots):
+    """The owner's rule: same-day or next-day calls only. The soonest slot, plus tomorrow's
+    first or a later one that same day. A day further out only fills in for a missing one."""
+    near = soon(slots)
+    if not near:
+        return []
+    first = near[0]
+    second = (next((s for s in near if s.date() != first.date()), None)
+              or next((s for s in near if s - first >= timedelta(hours=2)), None)
+              or (near[-1] if near[-1] != first else None)
+              or next((s for s in slots if s > first), None))
+    return [first] + ([second] if second else [])
 
 
 CANT_READ = {
@@ -254,7 +267,10 @@ def availability(args, call):
                            'say a contract manager will confirm by text.'}
     return {'success': True, 'timezone': _ZONE_NAMES[zone],
             'offer_these_two': [slot_json(s, zone) for s in two_choices(slots)],
-            'open_times': [slot_json(s, zone) for s in slots[:45]]}
+            'open_times': [slot_json(s, zone) for s in soon(slots)],
+            'later_times': [slot_json(s, zone) for s in slots if s not in soon(slots)][:30],
+            'message': 'Try for the soonest time. Only offer offer_these_two or open_times. '
+                       'Use later_times only after they say none of those work, or they name a later day.'}
 
 
 # ── contacts and pipeline ───────────────────────────────────────────────────
@@ -392,8 +408,11 @@ def book(args, call):
             return dict(CANT_READ, message="The booking didn't save. Don't say it's booked. Say "
                                            "a contract manager will text them to confirm the time.")
 
+        has_email = bool(email_ok(args.get('email')) or email_ok(find_contact(phone, timeout=4).get('email')))
         result = {'success': True, 'booked': say(start, zone), 'moved': bool(existing),
-                  'message': f'Booked for {say(start, zone)} {_ZONE_NAMES[zone]}. Confirm it with them.'}
+                  'message': f'Booked for {say(start, zone)} {_ZONE_NAMES[zone]}. Confirm it with them. '
+                  + ('Tell them a text and a calendar email are on the way.' if has_email
+                     else "Tell them a text is on the way. There's no email on file, so don't mention one.")}
         if len(_bookings) > 1000:
             _bookings.clear()
         _bookings[key] = result

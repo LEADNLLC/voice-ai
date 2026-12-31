@@ -1,0 +1,91 @@
+"""What a lead's company does, read from the company name they typed on the form.
+
+Only says a trade when the name itself says it. When it doesn't, the trade is blank and
+Hailey, the texts and the emails ask instead of guessing.
+"""
+import re
+
+# key: (name to look for, the work, the people, a real question from their world)
+TRADES = [
+    ('roofing', r'\broof', 'roofing', 'roofers',
+     "do the GCs hold your retainage till the whole building's done, even when you've been off the roof for months?"),
+    ('solar', r'\bsolar\b', 'solar', 'solar guys',
+     "when the utility drags its feet on the final okay, does your last payment just sit there?"),
+    ('fire', r'\bfire\b|\bsprinkler|\blow voltage\b|\balarms?\b|\bcontrols\b|\bautomation\b',
+     'controls and low voltage', 'controls guys',
+     'when the job runs six months long, do you get paid for the extra trips?'),
+    ('electrical', r'\belectric', 'electrical', 'electricians',
+     'when the drawings change after you already pulled wire, do you get paid to do it twice?'),
+    ('plumbing', r'\bplumb|\bdrain|\bpiping\b', 'plumbing', 'plumbers',
+     "when somebody moves a wall after your rough-in's done, who pays for the rework?"),
+    ('hvac', r'\bhvac\b|\bheating\b|\bcooling\b|\bair condition|\bmechanical\b|\brefrigerat|\bsheet metal\b',
+     'HVAC', 'HVAC guys', 'when the equipment price jumps after you signed, who eats that?'),
+    ('concrete', r'\bconcrete\b|\bcement\b|\bfoundations?\b|\bflatwork\b', 'concrete', 'concrete guys',
+     "when somebody else isn't ready and your pour gets pushed, who pays for the crew standing around?"),
+    ('excavation', r'\bexcavat|\bgrading\b|\bearthwork|\bsite ?work|\bpaving\b|\basphalt\b|\bseptic\b|\bunderground\b',
+     'dirt work', 'dirt guys', 'when you hit rock nobody told you about, who pays for it?'),
+    ('demolition', r'\bdemo(lition)?\b|\babatement\b', 'demo', 'demo guys',
+     'when you open up a wall and find something nobody mentioned, who pays for it?'),
+    ('drywall', r'\bdrywall\b|\bplaster|\bstucco\b', 'drywall', 'drywall guys',
+     'when the other trades beat up your walls, who pays for the patching?'),
+    ('painting', r'\bpaint|\bcoatings?\b', 'painting', 'painters',
+     "how often do you end up touching up somebody else's damage for free?"),
+    ('insulation', r'\binsulation\b|\bspray foam\b', 'insulation', 'insulation guys',
+     'when the job runs behind and they want your crew there tomorrow, what does the contract say?'),
+    ('masonry', r'\bmason|\bbrick|\bstonework\b', 'masonry', 'masons',
+     'when the weather shuts you down for a week, does the contract give you the extra time?'),
+    ('steel', r'\bsteel\b|\bwelding\b|\bironworks?\b|\bfabricat', 'steel', 'steel guys',
+     'when steel goes up after you bid it, who eats that?'),
+    ('framing', r'\bframing\b|\bcarpentry\b|\bmillwork\b|\bcabinet|\bwoodwork', 'carpentry', 'carpenters',
+     'when the plans change after you already built it, do you get paid to redo it?'),
+    ('flooring', r'\bfloor|\btile\b|\bcarpet', 'flooring', 'flooring guys',
+     "when the slab isn't flat and you gotta fix it first, who pays for that?"),
+    ('glass', r'\bglass\b|\bglazing\b|\bwindows?\b|\bdoors?\b', 'glass and doors', 'glass guys',
+     "when an opening's off and it all has to get reordered, who pays for it?"),
+    ('siding', r'\bsiding\b|\bgutters?\b|\bexteriors?\b', 'exteriors', 'exterior guys',
+     "when the material shows up late, who gets blamed for the schedule, you?"),
+    ('landscaping', r'\blandscap|\blawn\b|\btree\b|\birrigation\b', 'landscaping', 'landscapers',
+     "you're usually the last one on the job. Do you end up the last one paid too?"),
+    ('fencing', r'\bfenc(e|es|ing)\b', 'fencing', 'fence guys',
+     "when the site isn't ready and you gotta come back, who pays for the second trip?"),
+    ('remodeling', r'\bremodel|\brenovation|\bhome improvement|\bhandyman\b|\brestoration\b|\bkitchens?\b',
+     'remodeling', 'remodelers', 'when they keep adding stuff, do you get it in writing before you do it?'),
+    ('cleaning', r'\bcleaning\b|\bjanitorial\b|\bcleaners\b', 'cleaning', 'cleaning companies',
+     'if a client wants out, how much notice do they have to give you?'),
+    ('trucking', r'\btrucking\b|\bhauling\b|\bfreight\b|\blogistics\b|\btransport', 'trucking', 'truckers',
+     'when your truck sits there waiting to get loaded, do you get paid for that?'),
+    ('staffing', r'\bstaffing\b|\brecruit', 'staffing', 'staffing companies',
+     'when a client hires your person away, does the contract cover you?'),
+    ('property', r'\bproperty\b|\bproperties\b|\brealty\b|\breal estate\b', 'property', 'property managers',
+     'who reads all the leases and vendor contracts over there, you?'),
+    ('gc', r'\bconstruction\b|\bcontract(ing|ors?)\b|\bbuilders?\b|\bbuilding\b|\bhomes\b',
+     'construction', 'contractors', "who's stuck reading all the contracts over there, you?"),
+]
+_RULES = [(k, re.compile(p, re.I), w, who, q) for k, p, w, who, q in TRADES]
+_BLANK = re.compile(r'^(none|no|na|n/?a|self|self[- ]?employed|me|myself|owner|test|company|business|personal|'
+                    r'individual|homeowner|retired|unemployed|\W*|\d+)$', re.I)
+_TAIL = re.compile(r'[\s,]+(l\.?l\.?c|inc|incorporated|corp|corporation|co|ltd|pllc|lp|llp)\.?$', re.I)
+
+
+def company_name(raw, person=''):
+    """The company the way you'd say it out loud, or '' when they didn't really give one."""
+    s = re.sub(r'\s+', ' ', str(raw or '')).strip(' .,')
+    if '@' in s or '{{' in s or re.search(r'https?:|www\.|\.(com|net|org)\b', s, re.I):
+        return ''
+    while _TAIL.search(s):
+        s = _TAIL.sub('', s).strip(' .,')
+    if len(s) < 2 or len(s) > 60 or _BLANK.match(s) or s.lower() == str(person or '').strip().lower():
+        return ''
+    return ' '.join(w[:1].upper() + w[1:] for w in s.split()) if s == s.lower() else s
+
+
+def profile(contact):
+    """{company, trade, people, question}. Anything we don't really know is ''."""
+    person = f'{contact.get("firstName") or ""} {contact.get("lastName") or ""}'
+    name = company_name(contact.get('companyName'), person)
+    out = {'company': name, 'trade': '', 'people': '', 'question': ''}
+    for _, rule, work, people, question in _RULES if name else ():
+        if rule.search(name):
+            out.update(trade=work, people=people, question=question)
+            break
+    return out

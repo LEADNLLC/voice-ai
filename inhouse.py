@@ -5,6 +5,7 @@ voice_app.py only forwards these paths to handle_post():
 
   /inhouse/availability  Retell custom function, reads open slots during the call
   /inhouse/book          Retell custom function, books the slot during the call
+  /inhouse/inbound       Retell asks who is calling before Hailey answers
   /inhouse/lead          website form (Netlify webhook), adds the lead to the pipeline
   /webhook/inhouse       Retell call results: notes, stages, do-not-call
 
@@ -24,6 +25,7 @@ from datetime import datetime, timedelta
 import requests
 
 import guard
+import inhouse_trades as trades
 import inhouse_zones as zones
 import inhouse_followup as followup
 
@@ -80,11 +82,11 @@ def now():
 
 # ── plumbing ────────────────────────────────────────────────────────────────
 
-def ghl(method, path, params=None, body=None):
+def ghl(method, path, params=None, body=None, timeout=12):
     """Call GoHighLevel. Returns (ok, data)."""
     try:
         r = requests.request(
-            method, GHL_BASE + path, params=params, json=body, timeout=12,
+            method, GHL_BASE + path, params=params, json=body, timeout=timeout,
             headers={'Authorization': 'Bearer ' + os.environ.get('GHL_API_KEY', ''),
                      'Version': '2021-07-28', 'Accept': 'application/json'})
         try:
@@ -272,12 +274,31 @@ def save_contact(first='', last='', company='', email='', phone='', tags=(), sou
     return cid
 
 
-def find_contact(phone):
+def find_contact(phone, timeout=12):
     if not phone:
         return {}
     ok, data = ghl('GET', '/contacts/search/duplicate',
-                   params={'locationId': LOCATION_ID, 'number': phone})
+                   params={'locationId': LOCATION_ID, 'number': phone}, timeout=timeout)
     return (data.get('contact') or {}) if ok else {}
+
+
+def who_we_know(contact):
+    """What Hailey may use on a call. Blank means we don't know, so she asks."""
+    who = trades.profile(contact)
+    return {'first_name': clean(contact.get('firstName'), 60).title(), 'company': who['company'],
+            'trade': who['trade'], 'trade_question': who['question'],
+            'signing_this_week': 'yes' if followup.signing_this_week(contact) else 'no'}
+
+
+def caller_info(data):
+    """Retell asks this before Hailey picks up. Only INHOUSE leads are recognized, so nobody
+    from the solar side of the CRM gets greeted as a contracts lead."""
+    phone = phone_e164((data.get('call_inbound') or {}).get('from_number'))
+    contact = find_contact(phone, timeout=4)
+    tags = {str(t).lower() for t in contact.get('tags') or []}
+    known = who_we_know(contact if 'inhouse' in tags else {})
+    log(f'inbound caller known={bool(known["first_name"])}')
+    return {'call_inbound': {'dynamic_variables': known}}
 
 
 def set_stage(contact_id, stage, name=''):
@@ -547,9 +568,7 @@ def place_call(contact, phone, voicemail=''):
                                  if voicemail else {'type': 'hangup'}}}},
         'metadata': {'brand': 'inhouse', 'contact_id': contact.get('id')},
         'retell_llm_dynamic_variables': {
-            'first_name': clean(contact.get('firstName'), 60).title() or 'there',
-            'company': clean(contact.get('companyName'), 120),
-            'signing_this_week': 'yes' if followup.signing_this_week(contact) else 'no'}}
+            **who_we_know(contact), 'first_name': clean(contact.get('firstName'), 60).title() or 'there'}}
     try:
         for _ in range(2):
             r = requests.post(f'{RETELL_BASE}/v2/create-phone-call', timeout=15, json=body, headers={
@@ -604,7 +623,11 @@ def handle_post(path, headers, raw, data):
             return website_lead(data)
         if not from_retell(headers, raw, data):
             log(f'refused unverified request to {path}')
+            if path == '/inhouse/inbound':
+                return {'call_inbound': {'dynamic_variables': who_we_know({})}}
             return {'success': False, 'error': 'not verified'}
+        if path == '/inhouse/inbound':
+            return caller_info(data)
         call = data.get('call') or {}
         if path == '/inhouse/availability':
             return availability(data.get('args') or {}, call)
@@ -613,6 +636,9 @@ def handle_post(path, headers, raw, data):
         return call_finished(data.get('event'), call)
     except Exception as e:
         log(f'{path} error: {type(e).__name__}: {e}')
+        if path == '/inhouse/inbound':  # still answer the phone
+            return {'call_inbound': {'dynamic_variables': {
+                k: '' for k in ('first_name', 'company', 'trade', 'trade_question', 'signing_this_week')}}}
         return CANT_READ
 
 

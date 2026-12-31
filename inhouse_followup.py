@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timedelta
 
 import guard
+import inhouse_trades as trades
 import inhouse_zones as zones
 
 LOG_FIELD = os.environ.get('INHOUSE_LOG_FIELD', 'vw9QF13ZXR0NmhSfux2O')
@@ -59,6 +60,53 @@ SOON_TEXTS = {
 }
 # Texts leave from a GoHighLevel number that isn't set to ring anyone. Hailey answers this one.
 CALL_LINE = '\n\nOr call 720-605-4003.'
+
+# Same texts, written for the company. {company} and {work} come from the form. Three kinds:
+# we know the trade, we only know the company name, or we don't know either.
+COMPANY_TEXTS = False
+HI = "Hey {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. "
+TRADE_TEXTS = {
+    0: HI + "Saw you reached out for {company}. What's going on with the contract, is it for a "
+            "{work} job?",
+    1: "Hey {first}, just curious, {question}",
+    2: "{first}, has a {work} contract ever come back to bite you? What happened?",
+    4: "{first}, what happens if the next {work} contract has something in it you didn't catch?\n\n"
+       "That's what we'd do for {company}, every month. Worth 15 minutes? {times}",
+    7: "Hey {first}, did you ever get that {work} contract figured out?",
+    10: "{first}, are you okay with how contracts are going at {company}, or would you want a team "
+        "on it?\n\n{times}",
+}
+TRADE_SOON = {
+    0: HI + "Saw {company}'s signing one this week. Anything in that {work} contract bugging you?",
+    1: "Hey {first}, Hailey at INHOUSE. Not sure if you already signed that {work} contract?\n\n"
+       "If not, was there something in it that didn't sit right with you?\n\n"
+       "We can look at it with you, free. {times}",
+}
+NAME_TEXTS = {
+    0: HI + "Saw you reached out for {company}. What kind of work do you guys do?",
+    4: "{first}, what happens if the next contract has something in it you didn't catch?\n\n"
+       "That's what we'd do for {company}, every month. Worth 15 minutes? {times}",
+    10: TRADE_TEXTS[10],
+}
+NAME_SOON = {0: HI + "Saw {company}'s got one to sign this week. What kind of work is it for?"}
+PLAIN_TEXTS = {0: HI + "Saw you reached out for help with contracts. What kind of work do you do?"}
+PLAIN_SOON = {0: HI + "Saw you're signing one this week. What kind of work is it for?"}
+
+
+def words_for(n, contact, soon):
+    """The nth text, written for this lead's company when we know it."""
+    day, base = TEXTS[n][0], (SOON_TEXTS.get(n) if soon else None) or TEXTS[n][3]
+    if not COMPANY_TEXTS:
+        return base
+    who = trades.profile(contact)
+    usual, rush = ((TRADE_TEXTS, TRADE_SOON) if who['trade'] else
+                   (NAME_TEXTS, NAME_SOON) if who['company'] else (PLAIN_TEXTS, PLAIN_SOON))
+    words = (rush.get(n) if soon else None) or (base if soon and n in SOON_TEXTS else usual.get(day, base))
+    for k, v in (('company', who['company']), ('work', who['trade']), ('question', who['question'])):
+        words = words.replace('{' + k + '}', v.replace('{', '').replace('}', ''))
+    return words
+
+
 VOICEMAIL_DAYS = 2  # one voicemail a day at most, on the first calling days only
 
 # (day, hour, minute, subject, paragraphs)
@@ -192,12 +240,15 @@ def signing_this_week(contact, start=None, now=None):
     return said.strip().lower() == 'this week' and now - start < timedelta(days=6)
 
 
-def voicemail_words(first, soon):
+def voicemail_words(first, soon, contact=None):
     hi = f'Hi {first}' if first and first != 'there' else 'Hi there'
-    why = ("You asked for help with a contract you're signing this week. We'll go through it with "
-           "you for free.") if soon else (
-           "You asked for some help with your contracts. We're happy to go through one with you "
-           "for free, or talk about helping every month.")
+    who = trades.profile(contact or {})
+    kind = f'{who["trade"]} ' if who['trade'] else ''
+    at = f' for {who["company"]}' if who['company'] else ''
+    why = (f"You said you're signing a {kind}contract{at} this week, and you wanted some help. "
+           "We'll go through it with you for free.") if soon else (
+           f"You asked for some help with contracts{at}. We're a contracts department for "
+           f"{who['people'] or 'contractors'}, and the first one's free.")
     return (f"{hi}, it's Hailey, the AI assistant at INHOUSE Contract Group. {why} Call us back at "
             "seven two zero, six zero five, four zero zero three, or just reply to our text. "
             "Hope your day's going good.")
@@ -411,8 +462,8 @@ def work(ih, contact, opp_created=None):
         return 'reply'
 
     if text_due:
-        soon = SOON_TEXTS.get(n) if signing_this_week(contact, start, now) else None
-        words, offered = fill_text(ih, soon or TEXTS[n][3], first, zones.home(phone) or ih.TZ_NAME)
+        words, offered = fill_text(ih, words_for(n, contact, signing_this_week(contact, start, now)),
+                                   first, zones.home(phone) or ih.TZ_NAME)
         state['texts'] = n + 1
         if offered:
             state['offered'] = offered
@@ -428,7 +479,7 @@ def work(ih, contact, opp_created=None):
         state['calls'] = (state.get('calls') or []) + [now.isoformat(timespec='seconds')]
         if save_state(ih, cid, state):
             leave = not today and working_days(s_local.date(), local.date()) <= VOICEMAIL_DAYS
-            vm = voicemail_words(first, signing_this_week(contact, start, now)) if leave else ''
+            vm = voicemail_words(first, signing_this_week(contact, start, now), contact) if leave else ''
             return 'call' if ih.place_call(contact, phone, vm) else 'call failed'
     return None
 

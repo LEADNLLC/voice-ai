@@ -104,6 +104,8 @@ def words_for(n, contact, soon):
     words = (rush.get(n) if soon else None) or (base if soon and n in SOON_TEXTS else usual.get(day, base))
     if not who['company']:  # they told us the work but not the company
         words = words.replace('reached out for {company}', 'reached out')
+    if who['company'].lower().endswith('s'):  # nobody says "Snookies's got one"
+        words = words.replace("{company}'s got", '{company} has').replace("{company}'s", '{company} is')
     for k, v in (('company', who['company'] or 'your company'), ('work', who['trade']),
                  ('question', who['question'])):
         words = words.replace('{' + k + '}', v.replace('{', '').replace('}', ''))

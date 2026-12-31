@@ -76,6 +76,11 @@ FORM_ANSWERS = {
 _RULES = [(k, re.compile(p, re.I), w, who, q) for k, p, w, who, q in TRADES]
 _BLANK = re.compile(r'^(none|no|na|n/?a|self|self[- ]?employed|me|myself|owner|test|company|business|personal|'
                     r'individual|homeowner|retired|unemployed|\W*|\d+)$', re.I)
+# A street address or PO box typed in the company box isn't a company name.
+_ADDRESS = re.compile(r'^\d+[a-z]?(-\d+)?\s+(?:[\w.\'-]+\s+){0,4}?(street|str|st|avenue|ave|road|rd|drive|dr|lane|ln|'
+                      r'boulevard|blvd|court|ct|circle|cir|place|pl|terrace|ter|parkway|pkwy|highway|hwy|trail|trl|way)'
+                      r'\.?(\s+(n|s|e|w|ne|nw|se|sw|north|south|east|west))?'
+                      r'(\s*(,|#|\b(apt|unit|suite|ste)\b).*|\s+\d+.*)?$|^p\.?\s*o\.?\s*box\b', re.I)
 _TAIL = re.compile(r'[\s,]+(l\.?l\.?c|inc|incorporated|corp|corporation|co|ltd|pllc|lp|llp)\.?$', re.I)
 
 
@@ -86,7 +91,7 @@ def company_name(raw, person=''):
         return ''
     while _TAIL.search(s):
         s = _TAIL.sub('', s).strip(' .,')
-    if len(s) < 2 or len(s) > 60 or _BLANK.match(s) or s.lower() == str(person or '').strip().lower():
+    if len(s) < 2 or len(s) > 60 or _BLANK.match(s) or _ADDRESS.search(s) or s.lower() == str(person or '').strip().lower():
         return ''
     return ' '.join(w[:1].upper() + w[1:] for w in s.split()) if s == s.lower() else s
 

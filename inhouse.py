@@ -5,6 +5,7 @@ voice_app.py only forwards these paths to handle_post():
 
   /inhouse/availability  Retell custom function, reads open slots during the call
   /inhouse/book          Retell custom function, books the slot during the call
+  /inhouse/pay-link      Retell custom function, texts a secure checkout link during the call
   /inhouse/inbound       Retell asks who is calling before Hailey answers
   /inhouse/lead          website form (Netlify webhook), adds the lead to the pipeline
   /webhook/inhouse       Retell call results: notes, stages, do-not-call
@@ -407,6 +408,64 @@ def book(args, call):
     return result
 
 
+# ── paying on the phone ─────────────────────────────────────────────────────
+# Hailey never hears or types a card number. She texts the checkout page for the plan they
+# picked and they pay on their own phone. The links live in Railway, one per plan, and a
+# plan with no link stays off.
+PLANS = {
+    'single': ('INHOUSE_PAY_SINGLE', 'one contract, $250'),
+    'essential': ('INHOUSE_PAY_ESSENTIAL', 'Essential, up to 10 contracts a month, $1,495 a month'),
+    'professional': ('INHOUSE_PAY_PROFESSIONAL', 'Professional, up to 25 contracts a month, $3,495 a month'),
+    'enterprise': ('INHOUSE_PAY_ENTERPRISE', 'Enterprise, up to 50 contracts a month, $6,995 a month'),
+}
+PAY_HOSTS = ('https://buy.stripe.com/',)
+CANT_PAY = {'success': False, 'message': "The payment text didn't go out. Don't say it did. Say a "
+            "contract manager will set it up with them, and offer them a time."}
+_pay_texts = {}
+
+
+def pay_link(args, call):
+    plan = clean(args.get('plan'), 30).lower()
+    if plan not in PLANS:
+        return {'success': False, 'message': 'Find out how many contracts they get in a month, '
+                                             'then use single, essential, professional or enterprise.'}
+    link = os.environ.get(PLANS[plan][0], '').strip()
+    if not link.startswith(PAY_HOSTS):
+        return CANT_PAY
+    if args.get('caller_said_yes') is not True:
+        return {'success': False, 'message': 'Tell them the plan and the price, and ask if it is okay '
+                                             'to text them the link. Only send it after a yes.'}
+    if is_test_call(call):
+        return {'success': True, 'message': 'Test call, nothing was texted.'}
+    caller = call.get('from_number') if call.get('direction') == 'inbound' else call.get('to_number')
+    phone = phone_e164(caller)
+    if not phone:
+        return CANT_PAY
+    key = (call.get('call_id') or phone, plan)
+    with _lock:
+        if key in _pay_texts:  # a retry can't text them twice
+            return _pay_texts[key]
+        known = find_contact(phone)
+        if DNC_TAG in {str(t).lower() for t in known.get('tags') or []}:
+            return CANT_PAY
+        cid = save_contact(clean(args.get('first_name'), 60), '', clean(args.get('company'), 120),
+                           '', phone, source='INHOUSE - Hailey call')
+        words = (f"It's Hailey at INHOUSE Contract Group. Here's your secure checkout for "
+                 f"{PLANS[plan][1]}: {link}")
+        if not cid or not followup.send_text(sys.modules[__name__], cid, words):
+            return CANT_PAY
+        result = {'success': True, 'message': 'The link is on its way to the phone they are on. '
+                  "You can't see if they paid, so never say the payment went through."}
+        if len(_pay_texts) > 1000:
+            _pay_texts.clear()
+        _pay_texts[key] = result
+    add_note(cid, f'Hailey texted the checkout link for {PLANS[plan][1]}. Check Stripe to see if they paid.')
+    followup.tell_owner(sys.modules[__name__], f'INHOUSE: a caller at {phone} asked to pay on the phone. '
+                        f'Hailey texted the link for {PLANS[plan][1]}.')
+    log(f'pay link sent plan={plan}')
+    return result
+
+
 # ── after the call ──────────────────────────────────────────────────────────
 
 # Retell's reasons for a number that can never be reached.
@@ -635,6 +694,8 @@ def handle_post(path, headers, raw, data):
             return availability(data.get('args') or {}, call)
         if path == '/inhouse/book':
             return book(data.get('args') or {}, call)
+        if path == '/inhouse/pay-link':
+            return pay_link(data.get('args') or {}, call)
         return call_finished(data.get('event'), call)
     except Exception as e:
         log(f'{path} error: {type(e).__name__}: {e}')

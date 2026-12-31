@@ -34,29 +34,33 @@ MAX_CALLS_DAY = 3
 SPAM_TAG, BAD_TAG, TALKED_TAG = 'inhouse-spam', 'inhouse-bad-number', 'inhouse-talked'
 
 # (day, hour, minute, words). Day 0 goes out as soon as it is a decent hour.
-# Short, curious, no pitch. The wording was approved by the owner, so don't pad it.
+# Same story as Hailey on the phone: we'd be their in-house contracts team, we redline and send
+# it back ready to go, and the Zoom is to nail down the specifics. One question per text.
+TEAM = "We go through the issues, redline them, and send them back ready to go. "
+ZOOM = "Want to hop on a quick Zoom, nail down the specifics, and go through what you will and won't sign? {times}"
 TEXTS = [
     (0, 0, 0, "Hey {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. Saw you "
-              "reached out. What's going on with the contract?"),
+              "reached out. We can be your in-house contracts team. " + TEAM +
+              "About how many contracts do you get a month?"),
     (1, 10, 30, "Hey {first}, just curious, are you the one stuck reading these, or does somebody "
                 "help you?"),
     (2, 13, 30, "{first}, has a contract ever come back to bite you? What happened?"),
-    (4, 10, 30, "{first}, what happens if the next one has something in it you didn't catch?\n\n"
-                "Might be worth 15 minutes, free. {times}"),
-    (7, 13, 30, "Hey {first}, did you ever get that contract figured out?"),
-    (10, 10, 30, "{first}, are you okay with how contracts are going now, or would you want some "
-                 "help?\n\n{times}"),
-    (14, 13, 30, "Hey {first}, haven't heard back, so I'm guessing you got it handled. If not, "
-                 "I'm here."),
+    (4, 10, 30, "{first}, what if every contract just came back redlined and ready to send?\n\n"
+                "That's what we'd do for you, every month. " + ZOOM),
+    (7, 13, 30, "Hey {first}, who's handling the contracts over there right now, still you?"),
+    (10, 10, 30, "{first}, are you okay with how contracts are going now, or would you want a team "
+                 "on it?\n\nWe can do a quick Zoom. {times}"),
+    (14, 13, 30, "Hey {first}, haven't heard back, so I'm guessing you've got the contracts handled. "
+                 "If they ever pile up, I'm here."),
 ]
 # People who said they're signing this week need help with that one first.
 SIGN_FIELD = os.environ.get('INHOUSE_SIGN_FIELD', 'RKn3ATtJmU3ABD2zBhCK')
 SOON_TEXTS = {
     0: "Hey {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. Saw you're signing "
-       "one this week. Anything in it bugging you?",
+       "one this week. We can be your in-house contracts team, so we'd redline that one before you "
+       "sign, then handle the next ones too. When do they need it back?",
     1: "Hey {first}, Hailey at INHOUSE. Not sure if you already signed that contract?\n\n"
-       "If not, was there something in it that didn't sit right with you?\n\n"
-       "We can look at it with you, free. {times}",
+       "If not, we can redline it before you do. Want to hop on a quick Zoom? {times}",
 }
 # Texts leave from a GoHighLevel number that isn't set to ring anyone. Hailey answers this one.
 CALL_LINE = '\n\nOr call 720-605-4003.'
@@ -65,32 +69,32 @@ CALL_LINE = '\n\nOr call 720-605-4003.'
 # we know the trade, we only know the company name, or we don't know either.
 COMPANY_TEXTS = True
 HI = "Hey {first}, it's Hailey, the AI assistant at INHOUSE Contract Group. "
+WE = "We can be your in-house contracts team. " + TEAM
 TRADE_TEXTS = {
-    0: HI + "Saw you reached out for {company}. What's going on with the contract, is it for a "
-            "{work} job?",
+    0: HI + "Saw you reached out for {company}. " + WE + "About how many {work} contracts do you get a month?",
     1: "Hey {first}, just curious, {question}",
     2: "{first}, has a {work} contract ever come back to bite you? What happened?",
-    4: "{first}, what happens if the next {work} contract has something in it you didn't catch?\n\n"
-       "That's what we'd do for {company}, every month. Worth 15 minutes? {times}",
-    7: "Hey {first}, did you ever get that {work} contract figured out?",
+    4: "{first}, what if every {work} contract just came back redlined and ready to send?\n\n"
+       "That's what we'd do for {company}, every month. " + ZOOM,
+    7: "Hey {first}, who's handling the {work} contracts over there right now, still you?",
     10: "{first}, are you okay with how contracts are going at {company}, or would you want a team "
-        "on it?\n\n{times}",
+        "on it?\n\nWe can do a quick Zoom. {times}",
 }
 TRADE_SOON = {
-    0: HI + "Saw {company}'s signing one this week. Anything in that {work} contract bugging you?",
+    0: HI + "Saw {company}'s signing one this week. We can be your in-house contracts team, so we'd "
+            "redline that one before you sign, then handle the next ones too. When do they need it back?",
     1: "Hey {first}, Hailey at INHOUSE. Not sure if you already signed that {work} contract?\n\n"
-       "If not, was there something in it that didn't sit right with you?\n\n"
-       "We can look at it with you, free. {times}",
+       "If not, we can redline it before you do. Want to hop on a quick Zoom? {times}",
 }
 NAME_TEXTS = {
-    0: HI + "Saw you reached out for {company}. What kind of work do you guys do?",
-    4: "{first}, what happens if the next contract has something in it you didn't catch?\n\n"
-       "That's what we'd do for {company}, every month. Worth 15 minutes? {times}",
+    0: HI + "Saw you reached out for {company}. " + WE + "About how many contracts do you get a month?",
+    4: "{first}, what if every contract just came back redlined and ready to send?\n\n"
+       "That's what we'd do for {company}, every month. " + ZOOM,
     10: TRADE_TEXTS[10],
 }
-NAME_SOON = {0: HI + "Saw {company}'s got one to sign this week. What kind of work is it for?"}
-PLAIN_TEXTS = {0: HI + "Saw you reached out for help with contracts. What kind of work do you do?"}
-PLAIN_SOON = {0: HI + "Saw you're signing one this week. What kind of work is it for?"}
+NAME_SOON = {0: TRADE_SOON[0]}
+PLAIN_TEXTS = {}
+PLAIN_SOON = {}
 
 
 def words_for(n, contact, soon):
@@ -251,9 +255,9 @@ def voicemail_words(first, soon, contact=None):
     kind = f'{who["trade"]} ' if who['trade'] else ''
     at = f' for {who["company"]}' if who['company'] else ''
     why = (f"You said you're signing a {kind}contract{at} this week, and you wanted some help. "
-           "We'll go through it with you for free.") if soon else (
-           f"You asked for some help with contracts{at}. We're a contracts department for "
-           f"{who['people'] or 'contractors'}, and the first one's free.")
+           "We're an in-house contracts team, so we'd redline it before you sign, and handle the next ones too.") if soon else (
+           f"You asked for some help with contracts{at}. We're an in-house contracts team for "
+           f"{who['people'] or 'contractors'}. We go through the issues, redline them, and send them back ready to go.")
     return (f"{hi}, it's Hailey, the AI assistant at INHOUSE Contract Group. {why} Call us back at "
             "seven two zero, six zero five, four zero zero three, or just reply to our text. "
             "Hope your day's going good.")
